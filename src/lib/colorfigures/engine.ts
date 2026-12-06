@@ -58,7 +58,6 @@ function setLight(deg: number) {
   SH = [SHADOW_K * Math.cos(a), SHADOW_K * Math.sin(a)];
   L = norm([-SH[0], -SH[1], 1]);
 }
-setLight(105);
 
 /* ---------- Helpers matemáticos y color ---------- */
 export const f = (v: number): string => v.toFixed(1);
@@ -233,6 +232,7 @@ export const vis = (n: Vec3): boolean => {
 };
 
 const LIN = norm([0.6, 0.2, 1]);
+setLight(105);
 
 export const tone: ShadeFn = (n, m) => {
   const d = dot(rotV(n), L);
