@@ -134,10 +134,28 @@ export function deductFifoFromIngredient(
   };
 }
 
+export type ThemeMode = 'dark' | 'light' | 'paper';
+export type BrandColorKey = 'papaya' | 'mango' | 'menta' | 'arandano' | 'chicha';
+
+export const BRAND_PALETTES: Record<
+  BrandColorKey,
+  { name: string; hex: string; mid: string; light: string; dark: string }
+> = {
+  papaya: { name: 'Papaya', hex: '#ef6a4c', mid: '#cf5038', light: '#fde0d7', dark: '#4a2219' },
+  mango: { name: 'Mango', hex: '#f4b829', mid: '#d49c1f', light: '#fef1cc', dark: '#4e4a18' },
+  menta: { name: 'Menta', hex: '#3aa57a', mid: '#2c8461', light: '#d7f2e6', dark: '#1f4034' },
+  arandano: { name: 'Arándano', hex: '#5a79c2', mid: '#4461a3', light: '#dce5f7', dark: '#1c2948' },
+  chicha: { name: 'Chicha', hex: '#8c6bb5', mid: '#705296', light: '#ebe2f5', dark: '#37234d' }
+};
+
 interface AppContextType {
   // Tema Visual
-  themeMode: 'dark' | 'light';
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
   toggleTheme: () => void;
+  brandColor: BrandColorKey;
+  setBrandColor: (color: BrandColorKey) => void;
+  brandHex: string;
 
   // Configuración de Menú & Recetas
   menuConfig: MenuConfig;
@@ -279,23 +297,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     businessKeys.forEach(k => localStorage.removeItem(k));
   }, []);
 
-  // 0. Tema visual (única preferencia local de UI permitida)
-  const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
-    return (localStorage.getItem('erp_theme_mode') as 'dark' | 'light') || 'dark';
+  // 0. Tema visual y color de marca frutal (únicas preferencias locales de UI permitidas)
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem('erp_theme_mode');
+    return saved === 'light' || saved === 'paper' || saved === 'dark' ? saved : 'dark';
   });
+
+  const [brandColor, setBrandColorState] = useState<BrandColorKey>(() => {
+    const saved = localStorage.getItem('erp_brand_color');
+    return saved && saved in BRAND_PALETTES ? (saved as BrandColorKey) : 'papaya';
+  });
+
+  const setThemeMode = (mode: ThemeMode) => {
+    setThemeModeState(mode);
+    localStorage.setItem('erp_theme_mode', mode);
+  };
+
+  const setBrandColor = (color: BrandColorKey) => {
+    setBrandColorState(color);
+    localStorage.setItem('erp_brand_color', color);
+  };
+
+  const brandHex = BRAND_PALETTES[brandColor].hex;
 
   useEffect(() => {
     const root = document.documentElement;
-    if (themeMode === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [themeMode]);
+    root.classList.toggle('dark', themeMode === 'dark');
+    root.classList.toggle('theme-paper', themeMode === 'paper');
+
+    const pal = BRAND_PALETTES[brandColor];
+    root.style.setProperty('--brand', pal.hex);
+    root.style.setProperty('--brand-m', pal.mid);
+    root.style.setProperty('--brand-l', pal.light);
+  }, [themeMode, brandColor]);
 
   const toggleTheme = () => {
-    setThemeMode(prev => {
-      const next = prev === 'dark' ? 'light' : 'dark';
+    setThemeModeState(prev => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : prev === 'light' ? 'paper' : 'dark';
       localStorage.setItem('erp_theme_mode', next);
       return next;
     });
@@ -1737,7 +1775,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         themeMode,
+        setThemeMode,
         toggleTheme,
+        brandColor,
+        setBrandColor,
+        brandHex,
         menuConfig,
         updateMenuConfig,
         addNewProductRecipe,

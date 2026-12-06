@@ -2,6 +2,21 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --paper: #f2efe7;
+  --top: #fffdf6;
+  --board: #ebe6d9;
+  --edge: #d6cfbf;
+  --ink: #231e16;
+  --mute: #7a7365;
+  --line: rgba(35, 30, 22, 0.82);
+  --brand: #ef6a4c;
+  --brand-m: #cf5038;
+  --brand-l: #fde0d7;
+  --cf-sans: "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --cf-mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 @layer base {
   html, body, #root {
     height: 100%;
@@ -12,6 +27,165 @@
     @apply bg-slate-900 text-slate-100 antialiased select-none font-sans overflow-x-hidden;
     touch-action: manipulation;
   }
+}
+
+/* =========================================================
+   Tema Editorial "Papel & Tinta" (Colorfigures UI)
+   ========================================================= */
+html.theme-paper,
+html.theme-paper body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--cf-sans);
+}
+
+html.theme-paper body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.45;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='p'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .42  0 0 0 0 .39  0 0 0 0 .33  .16 0 0 0 0'/></filter><rect width='100%' height='100%' filter='url(%23p)'/></svg>");
+}
+
+html.theme-paper #root {
+  position: relative;
+  z-index: 1;
+}
+
+html.theme-paper .font-mono {
+  font-family: var(--cf-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Superficies cálidas sobre utilidades claras */
+html.theme-paper .bg-slate-50,
+html.theme-paper .bg-slate-100 {
+  background-color: var(--paper) !important;
+}
+
+html.theme-paper .bg-slate-50\/70,
+html.theme-paper .bg-slate-50\/80,
+html.theme-paper .bg-slate-100\/90,
+html.theme-paper .bg-slate-200\/80 {
+  background-color: var(--board) !important;
+}
+
+html.theme-paper .bg-white,
+html.theme-paper .bg-white\/95 {
+  background-color: var(--top) !important;
+}
+
+html.theme-paper .border-slate-200,
+html.theme-paper .border-slate-300 {
+  border-color: var(--edge) !important;
+}
+
+html.theme-paper .text-slate-900,
+html.theme-paper .text-slate-800 {
+  color: var(--ink) !important;
+}
+
+html.theme-paper .text-slate-500,
+html.theme-paper .text-slate-600 {
+  color: var(--mute) !important;
+}
+
+/* Relieve táctil sutil de papel en tarjetas principales */
+html.theme-paper .rounded-3xl.border.bg-white,
+html.theme-paper .rounded-2xl.border.bg-white {
+  border-width: 1.5px;
+  border-color: rgba(35, 30, 22, 0.34) !important;
+  box-shadow: 0 3px 0 var(--edge);
+}
+
+/* =========================================================
+   Componentes utilitarios Colorfigures reutilizables
+   ========================================================= */
+.cf-card {
+  border-radius: 18px;
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  background-color: rgba(15, 23, 42, 0.72);
+  transition: transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+html:not(.dark) .cf-card {
+  background-color: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+html.theme-paper .cf-card {
+  background-color: var(--top);
+  color: var(--ink);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 3px 0 var(--edge);
+}
+
+.cf-card-soft {
+  border-radius: 14px;
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  background-color: rgba(30, 41, 59, 0.5);
+}
+
+html:not(.dark) .cf-card-soft {
+  background-color: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+html.theme-paper .cf-card-soft {
+  background-color: var(--board);
+  color: var(--ink);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 2px 0 var(--edge);
+}
+
+.cf-card-tint {
+  border-radius: 16px;
+  border: 1.5px solid rgba(249, 115, 22, 0.35);
+  background-color: rgba(249, 115, 22, 0.08);
+}
+
+html.theme-paper .cf-card-tint {
+  background-color: var(--brand-l);
+  color: var(--ink);
+  border: 1.5px solid var(--line);
+  box-shadow: 0 3px 0 var(--edge);
+}
+
+.cf-key {
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background-color: var(--brand);
+  color: #fffdf6;
+  box-shadow: 0 3px 0 var(--brand-m);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.cf-key:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--brand-m);
+}
+
+.cf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--cf-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.4);
+}
+
+html.theme-paper .cf-pill {
+  background-color: var(--top);
+  color: var(--ink);
+  border-color: var(--line);
 }
 
 /* Custom visible scrollbars for desktop, tablet & touch */
@@ -33,6 +207,13 @@
   background: rgba(203, 213, 225, 0.8);
   border: 2px solid transparent;
   background-clip: padding-box;
+}
+
+html.theme-paper ::-webkit-scrollbar-track {
+  background: rgba(214, 207, 191, 0.45);
+}
+html.theme-paper ::-webkit-scrollbar-thumb {
+  background: rgba(122, 115, 101, 0.55);
 }
 
 /* Firefox scrollbar support */

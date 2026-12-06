@@ -10,9 +10,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { OrderItem } from '../types';
+import { ColorFigure } from './ui/ColorFigure';
+import { SodaIcon } from './ui/SodaIcons';
+import type { BlenderTimerData } from '../lib/colorfigures/figures';
 
 export const KdsModule: React.FC = () => {
-  const { kdsOrders, markKdsItemsReady, themeMode, updateItemSourceType, ingredients } = useApp();
+  const { kdsOrders, markKdsItemsReady, themeMode, brandHex, updateItemSourceType, ingredients } = useApp();
   const [currentTime, setCurrentTime] = useState<number>(Date.now());
 
   // Actualizar temporizador cada segundo
@@ -161,7 +164,7 @@ export const KdsModule: React.FC = () => {
     return pairs;
   };
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   return (
     <div className={'flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
@@ -206,9 +209,15 @@ export const KdsModule: React.FC = () => {
       {/* Grid de Comandas Activas */}
       {kdsOrders.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-slate-500">
-          <div className={`w-16 h-16 rounded-3xl flex items-center justify-center text-3xl mb-3 ${isLight ? 'bg-slate-200 text-slate-600' : 'bg-slate-800/40 text-white'}`}>
-            ☕
-          </div>
+          <ColorFigure
+            figureId="blenderTimer"
+            progress={0}
+            brandHex={brandHex}
+            hand={true}
+            data={{ elapsedSec: 0, status: 'idle', itemCount: 0, usesPulp: false } satisfies BlenderTimerData}
+            className="w-40 h-32 mx-auto mb-2"
+            ariaLabel="Licuadora de barra en espera"
+          />
           <p className={`text-lg font-black ${isLight ? 'text-slate-800' : 'text-slate-300'}`}>Barra libre de comandas</p>
           <p className={`text-xs mt-1 max-w-sm ${isLight ? 'text-slate-600' : 'text-slate-500'}`}>
             Cuando se tome un pedido o se agreguen nuevos ítems a una mesa y se presione <b>"Enviar Comanda a Barra"</b>, aparecerán aquí discriminados.
@@ -230,6 +239,11 @@ export const KdsModule: React.FC = () => {
             // Discriminación: Ítems pendientes (nuevos) vs Ítems ya entregados previamente
             const pendingItems = order.items.filter(i => i.kitchenStatus !== 'entregado');
             const deliveredItems = order.items.filter(i => i.kitchenStatus === 'entregado');
+            const anyPulpSelected = pendingItems.some(
+              i =>
+                i.selectedSourceType === 'pulpa_rescate' ||
+                Object.values(i.selectedFruitSources || {}).some(v => v === 'pulpa_rescate')
+            );
 
             return (
               <div
@@ -239,27 +253,46 @@ export const KdsModule: React.FC = () => {
                   (isLate ? ' ring-2 ring-rose-500' : '')}
               >
                 {/* Cabecera */}
-                <div className={'p-3.5 border-b flex items-center justify-between ' + (isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800')}>
-                  <div>
-                    <h3 className="font-black text-base flex items-center gap-1.5">
-                      <span>{order.tableName}</span>
-                      {order.customerName && (
-                        <span className="text-xs font-semibold text-slate-400">
-                          ({order.customerName})
-                        </span>
-                      )}
-                    </h3>
-                    <div className="text-[10px] text-slate-400 mt-0.5">
-                      {order.enableDisposables ? (
-                        <span className="text-amber-400 font-bold">🥤 Descartables ON</span>
-                      ) : (
-                        <span className="text-slate-400">🍽️ Vajilla Mesa</span>
-                      )}
+                <div className={'p-3.5 border-b flex items-center justify-between gap-2 ' + (isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800')}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ColorFigure
+                      figureId="blenderTimer"
+                      progress={Math.min(1, elapsed / 180)}
+                      time={elapsed}
+                      brandHex={brandHex}
+                      hand={themeMode === 'paper'}
+                      data={{
+                        elapsedSec: elapsed,
+                        status: isLate ? 'late' : isWarning ? 'warning' : 'ok',
+                        itemCount: pendingItems.length,
+                        usesPulp: anyPulpSelected
+                      } satisfies BlenderTimerData}
+                      className="w-16 h-14 shrink-0"
+                      ariaLabel={`Licuadora comanda ${order.tableName}`}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="font-black text-base flex items-center gap-1.5 truncate">
+                        <span>{order.tableName}</span>
+                        {order.customerName && (
+                          <span className="text-xs font-semibold text-slate-400 truncate">
+                            ({order.customerName})
+                          </span>
+                        )}
+                      </h3>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {order.enableDisposables ? (
+                          <span className="text-amber-500 font-bold inline-flex items-center gap-1">
+                            <SodaIcon name="bag" size={12} /> Descartables ON
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">🍽️ Vajilla Mesa</span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
                   {/* Cronómetro */}
-                  <div className={'px-2.5 py-1 rounded-xl text-xs font-mono font-bold flex items-center gap-1.5 shadow ' + timerColor}>
+                  <div className={'px-2.5 py-1 rounded-xl text-xs font-mono font-bold flex items-center gap-1.5 shadow shrink-0 ' + timerColor}>
                     <Clock className="w-3.5 h-3.5" />
                     <span>{formatSeconds(elapsed)}</span>
                   </div>
@@ -398,6 +431,7 @@ export const KdsModule: React.FC = () => {
                                             }`}
                                             title={`Preparado con pack porcionado fresco (${p.fruitName}). Stock disponible: ${p.freshStock}`}
                                           >
+                                            <SodaIcon name="fruit-fresh" size={13} />
                                             <span>Fresco</span>
                                             <span className="text-[9px] font-mono opacity-80 font-normal">
                                               {p.freshNum}{p.freshStock.includes('und') ? 'u' : 'k'}
@@ -413,6 +447,7 @@ export const KdsModule: React.FC = () => {
                                             }`}
                                             title={`Preparado con pulpa congelada (${p.pulpName}). Stock disponible: ${p.pulpStock}`}
                                           >
+                                            <SodaIcon name="pulp-frozen" size={13} />
                                             <span>Pulpa</span>
                                             <span className="text-[9px] font-mono opacity-80 font-normal">
                                               {p.pulpNum}{p.pulpStock.includes('und') ? 'u' : 'k'}

@@ -38,7 +38,7 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
     deleteIngredientCategory,
     themeMode
   } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');

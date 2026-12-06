@@ -6,16 +6,19 @@ import {
 import confetti from 'canvas-confetti';
 import { useApp } from '../context/AppContext';
 import type { Product, QuickModifier, OrderItem, OrderItemModifier, ManualDisposable, Combo, BomItem, TableOrder, SelectedFlavorSlot, SelectedServing } from '../types';
+import { ColorFigure } from './ui/ColorFigure';
+import { SodaIcon } from './ui/SodaIcons';
+import type { CupSizesData, SodaTableData } from '../lib/colorfigures/figures';
 
 export const PosModule: React.FC = () => {
   const {
-    menuConfig, ingredients, ingredientCategories, tables, activeTableId, setActiveTableId,
+    menuConfig, ingredients, ingredientCategories, tables, tablesConfig, activeTableId, setActiveTableId,
     updateTableItems, addManualDisposableToTable, removeManualDisposableFromTable,
-    sendTableToKitchen, checkoutAndCloseTable, addTakeoutTable, removeTakeoutTable, themeMode, combos,
+    sendTableToKitchen, checkoutAndCloseTable, addTakeoutTable, removeTakeoutTable, themeMode, brandHex, combos,
     toppingsMaster
   } = useApp();
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
   // Modo de visualización: 'tables' (Salón de mesas con tarjetas grandes) | 'order' (Toma de pedidos en mesa)
   const [posViewMode, setPosViewMode] = useState<'tables' | 'order'>('tables');
   // Modal de inspección rápida de comanda desde la tarjeta de mesa
@@ -545,7 +548,7 @@ export const PosModule: React.FC = () => {
               <h2 className={`text-2xl font-black mt-1 flex items-center gap-2.5 ${
                 isLight ? 'text-slate-900' : 'text-white'
               }`}>
-                <UtensilsCrossed className="w-6 h-6 text-orange-500" />
+                <SodaIcon name="table" size={26} />
                 <span>Salón de Mesas & Barra</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -577,6 +580,17 @@ export const PosModule: React.FC = () => {
               const isFree = tbl.status === 'libre';
               const isTaking = tbl.status === 'en_toma' || (!isFree && !inKitchen && !toPay);
               const isTakeout = tbl.tableId.startsWith('llevar');
+              const tblConfig = tablesConfig.find(
+                t => t.id === tbl.tableId || t.numberName === tbl.tableName
+              );
+              const totalItemsQty = tbl.items.reduce((acc, it) => acc + it.quantity, 0);
+              const tableStatusKey: SodaTableData['status'] = inKitchen
+                ? 'en_preparacion'
+                : toPay
+                ? 'por_cobrar'
+                : isFree
+                ? 'libre'
+                : 'en_toma';
 
               // Estilos y badges según estado
               let borderStyle = isLight ? 'border-slate-300 hover:border-emerald-500' : 'border-slate-800 hover:border-emerald-500';
@@ -652,6 +666,28 @@ export const PosModule: React.FC = () => {
                       )}
                     </div>
 
+                    {/* Ilustración Isométrica Colorfigures de la Mesa / Pedido */}
+                    <div
+                      className={`rounded-2xl border px-2 py-1.5 mb-3 flex items-center justify-center ${
+                        isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/50 border-slate-800/80'
+                      }`}
+                    >
+                      <ColorFigure
+                        figureId="sodaTable"
+                        raw={true}
+                        hand={false}
+                        brandHex={brandHex}
+                        data={{
+                          status: tableStatusKey,
+                          itemCount: totalItemsQty,
+                          capacity: tblConfig?.capacity || 4,
+                          isTakeout
+                        } satisfies SodaTableData}
+                        className="w-full h-24"
+                        ariaLabel={`Estado visual de ${tbl.tableName}`}
+                      />
+                    </div>
+
                     {/* Resumen de ítems si tiene comanda activa */}
                     {tbl.items.length > 0 ? (
                       <div className={`p-3 rounded-2xl border text-xs mb-3 space-y-1.5 ${
@@ -674,10 +710,9 @@ export const PosModule: React.FC = () => {
                         )}
                       </div>
                     ) : (
-                      <div className={`p-4 rounded-2xl border border-dashed text-center text-xs text-slate-400 mb-3 ${
+                      <div className={`px-3 py-2 rounded-2xl border border-dashed text-center text-xs text-slate-400 mb-3 ${
                         isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/40 border-slate-800/70'
                       }`}>
-                        <Coffee className="w-5 h-5 mx-auto mb-1.5 opacity-50 text-emerald-500" />
                         <span className="font-semibold text-slate-600 dark:text-slate-300">Mesa disponible para comanda</span>
                         <p className="text-[10px] text-slate-400 mt-0.5">Toca para abrir y tomar pedido</p>
                       </div>
@@ -1360,15 +1395,43 @@ export const PosModule: React.FC = () => {
               )}
 
               {/* 2. OPCIÓN DE SERVIR / PRESENTACIÓN */}
-              {activeProductForModal.servingOptions && activeProductForModal.servingOptions.length > 0 && (
+              {activeProductForModal.servingOptions && activeProductForModal.servingOptions.length > 0 && (() => {
+                const srvOpts = activeProductForModal.servingOptions;
+                const cupOpts = srvOpts.slice(0, 4).map((srv, idx, arr) => {
+                  const scales = arr.length === 2 ? [0.86, 1.16] : arr.length === 3 ? [0.78, 1.0, 1.24] : [0.74, 0.94, 1.12, 1.28];
+                  const lower = srv.name.toLowerCase();
+                  const shortLabel = lower.includes('16') ? '16' : lower.includes('12') ? '12' : lower.includes('8') ? '8' : lower.includes('grande') ? 'G' : lower.includes('med') ? 'M' : lower.includes('peq') || lower.includes('chico') ? 'P' : lower.includes('llev') ? 'LL' : srv.name.slice(0, 2).toUpperCase();
+                  return { id: srv.id, shortLabel, scale: scales[idx] ?? 1.0 };
+                });
+
+                return (
                 <div className="mb-5 space-y-2">
                   <span className="text-xs font-black uppercase text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                    <span>🍽️</span>
+                    <SodaIcon name="cup" size={16} />
                     <span>Presentación / Opciones de Servido</span>
                   </span>
 
+                  {cupOpts.length >= 2 && (
+                    <ColorFigure
+                      figureId="cupSizes"
+                      raw={true}
+                      hand={true}
+                      brandHex={brandHex}
+                      data={{ options: cupOpts } satisfies CupSizesData}
+                      weights={cupOpts.map(o => (o.id === tempServingSelection ? 1 : 0))}
+                      onClick={e => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
+                        const pickedIdx = Math.max(0, Math.min(cupOpts.length - 1, Math.floor(ratio * cupOpts.length)));
+                        setTempServingSelection(cupOpts[pickedIdx].id);
+                      }}
+                      className="w-full h-28 cf-card-soft p-2 cursor-pointer"
+                      ariaLabel="Selector visual de tamaños o presentaciones"
+                    />
+                  )}
+
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {activeProductForModal.servingOptions.map(srv => {
+                    {srvOpts.map(srv => {
                       const isSelected = tempServingSelection === srv.id;
                       const linkedIng = srv.ingredientId ? ingredients.find(i => i.id === srv.ingredientId) : undefined;
                       const icon = linkedIng?.icon || (srv.name.toLowerCase().includes('llevar') ? '🛍️' : '🍽️');
@@ -1398,7 +1461,8 @@ export const PosModule: React.FC = () => {
                     })}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* 3. MODIFICADORES & TOPPINGS ADICIONALES */}
               {activeProductForModal.quickModifiers.length > 0 && (

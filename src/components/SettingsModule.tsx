@@ -18,10 +18,19 @@ import {
   SunMedium,
   UtensilsCrossed,
   FolderPlus,
-  Palette
+  Palette,
+  Sun,
+  Moon
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import {
+  useApp,
+  BRAND_PALETTES,
+  type BrandColorKey,
+  type ThemeMode
+} from '../context/AppContext';
 import type { CompanyConfig, TableConfig, MenuLine, Category } from '../types';
+import { ColorFigure } from './ui/ColorFigure';
+import { SodaIcon, type SodaIconName } from './ui/SodaIcons';
 
 export const SettingsModule: React.FC = () => {
   const {
@@ -34,11 +43,15 @@ export const SettingsModule: React.FC = () => {
     tables,
     menuConfig,
     updateMenuConfig,
-    themeMode
+    themeMode,
+    setThemeMode,
+    brandColor,
+    setBrandColor,
+    brandHex
   } = useApp();
 
-  const isLight = themeMode === 'light';
-  const [activeTab, setActiveTab] = useState<'company' | 'tables' | 'lines'>('company');
+  const isLight = themeMode !== 'dark';
+  const [activeTab, setActiveTab] = useState<'company' | 'tables' | 'lines' | 'appearance'>('company');
 
   // Estado local para formulario de datos de empresa
   const [companyForm, setCompanyForm] = useState<CompanyConfig>({ ...companyConfig });
@@ -299,6 +312,20 @@ export const SettingsModule: React.FC = () => {
           >
             <UtensilsCrossed className="w-4 h-4" />
             <span>Líneas & Carta ({menuConfig.lines.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('appearance')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              activeTab === 'appearance'
+                ? 'bg-amber-500 text-slate-950 shadow-md font-black'
+                : isLight
+                ? 'text-slate-700 hover:text-slate-900'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Palette className="w-4 h-4" />
+            <span>Apariencia & Tema</span>
           </button>
         </div>
       </div>
@@ -720,6 +747,163 @@ export const SettingsModule: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* ================= PESTAÑA 4: APARIENCIA & TEMA COLORFIGURES ================= */}
+      {activeTab === 'appearance' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 max-w-6xl">
+          <div className={`lg:col-span-7 rounded-3xl border p-6 space-y-6 shadow-sm ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
+            <div>
+              <h3 className="text-base font-black flex items-center gap-2">
+                <Palette className="w-5 h-5" style={{ color: 'var(--brand)' }} />
+                <span>Modo Visual del ERP</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Cambia entre operación nocturna, modo día o el tema editorial Papel & Tinta inspirado en Colorfigures UI.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+                {(
+                  [
+                    {
+                      id: 'dark' as ThemeMode,
+                      title: 'Modo Noche',
+                      desc: 'Alto contraste oscuro para barra nocturna',
+                      icon: <Moon className="w-5 h-5 text-amber-400" />,
+                      previewClass: 'bg-slate-950 text-white border-slate-700'
+                    },
+                    {
+                      id: 'light' as ThemeMode,
+                      title: 'Modo Día',
+                      desc: 'Claro estándar limpio para luz intensa',
+                      icon: <Sun className="w-5 h-5 text-amber-600" />,
+                      previewClass: 'bg-slate-100 text-slate-900 border-slate-300'
+                    },
+                    {
+                      id: 'paper' as ThemeMode,
+                      title: 'Papel & Tinta',
+                      desc: 'Editorial cálido con relieve didáctico',
+                      icon: <Palette className="w-5 h-5" style={{ color: brandHex }} />,
+                      previewClass: 'bg-[#f2efe7] text-[#231e16] border-[#231e16]'
+                    }
+                  ]
+                ).map(opt => {
+                  const selected = themeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setThemeMode(opt.id)}
+                      className={`p-3.5 rounded-2xl border-2 text-left transition-all flex flex-col gap-2 ${
+                        selected
+                          ? 'ring-2 ring-amber-500 border-amber-500 shadow-md scale-[1.01]'
+                          : isLight
+                          ? 'border-slate-200 hover:border-slate-300 bg-slate-50/70'
+                          : 'border-slate-800 hover:border-slate-700 bg-slate-950/60'
+                      }`}
+                    >
+                      <div className={`w-full h-10 rounded-xl border flex items-center justify-center ${opt.previewClass}`}>
+                        {opt.icon}
+                      </div>
+                      <div>
+                        <div className="text-xs font-black flex items-center justify-between">
+                          <span>{opt.title}</span>
+                          {selected && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{opt.desc}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={`pt-5 border-t ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+              <h4 className="text-sm font-black">Color de Marca Frutal (Widgets 3D & Acentos)</h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Recolorea al instante todas las figuras isométricas e íconos ilustrados del ERP.
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mt-3">
+                {(Object.keys(BRAND_PALETTES) as BrandColorKey[]).map(key => {
+                  const pal = BRAND_PALETTES[key];
+                  const active = brandColor === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setBrandColor(key)}
+                      className={`p-2.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 transition-all ${
+                        active
+                          ? 'border-slate-900 dark:border-white shadow-md scale-[1.03]'
+                          : isLight
+                          ? 'border-slate-200 hover:border-slate-300'
+                          : 'border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <span
+                        className="w-8 h-8 rounded-full border-2 border-[#231e16]/80 shadow-inner"
+                        style={{ backgroundColor: pal.hex }}
+                      />
+                      <span className="text-xs font-bold">{pal.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={`pt-5 border-t ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+              <h4 className="text-sm font-black mb-2">Set de Íconos Ilustrados de Fuente de Soda</h4>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ['cup', 'Vaso'],
+                    ['blender', 'Licuadora'],
+                    ['fruit-fresh', 'Fresco'],
+                    ['pulp-frozen', 'Pulpa'],
+                    ['bag', 'Empaque'],
+                    ['coin', 'Caja'],
+                    ['table', 'Salón'],
+                    ['recipe', 'Receta'],
+                    ['milk', 'Lácteos'],
+                    ['ice', 'Hielo']
+                  ] as Array<[SodaIconName, string]>
+                ).map(([iconName, label]) => (
+                  <div
+                    key={iconName}
+                    className="cf-card-soft px-2.5 py-1.5 flex items-center gap-1.5 text-xs font-bold"
+                  >
+                    <SodaIcon name={iconName} size={18} />
+                    <span>{label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Vista previa en vivo */}
+          <div className="lg:col-span-5">
+            <div className="cf-card p-6 flex flex-col items-center text-center space-y-3">
+              <div className="w-full flex items-center justify-between">
+                <span className="text-[11px] font-mono uppercase tracking-wider font-bold text-slate-500">
+                  Vista Previa Colorfigures
+                </span>
+                <span className="cf-pill" style={{ backgroundColor: BRAND_PALETTES[brandColor].light, color: '#231e16' }}>
+                  {BRAND_PALETTES[brandColor].name}
+                </span>
+              </div>
+              <ColorFigure
+                figureId="foodCostCup"
+                brandHex={brandHex}
+                hand={true}
+                className="w-full max-w-[280px] aspect-[4/3]"
+              />
+              <p className="text-xs text-slate-500 max-w-xs">
+                Así lucen los widgets 3D interactivos de Recetas, KDS Barra y Salón de Mesas con la paleta seleccionada.
+              </p>
+            </div>
           </div>
         </div>
       )}

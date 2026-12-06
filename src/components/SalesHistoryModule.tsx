@@ -27,7 +27,7 @@ type PaymentFilterType = 'todos' | 'efectivo' | 'yape_plin' | 'tarjeta';
 
 export const SalesHistoryModule: React.FC = () => {
   const { orders, themeMode, ingredients, menuConfig } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Filtros
   const [dateFilter, setDateFilter] = useState<DateFilterType>('hoy');

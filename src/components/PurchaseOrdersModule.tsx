@@ -42,7 +42,7 @@ export const PurchaseOrdersModule: React.FC = () => {
     themeMode
   } = useApp();
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Insumos ordenados alfabéticamente A-Z
   const sortedIngredients = useMemo(() => {

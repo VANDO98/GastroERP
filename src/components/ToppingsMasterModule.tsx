@@ -26,7 +26,7 @@ export const ToppingsMasterModule: React.FC = () => {
     themeMode
   } = useApp();
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Insumos aptos para toppings ordenados alfabéticamente A-Z (excluye estrictamente descartables y productos de limpieza)
   const sortedIngredients = useMemo(() => {

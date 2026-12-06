@@ -7,7 +7,7 @@ import type { DetailedPurchaseInvoice, DetailedPurchaseItem } from '../types';
 
 export const DetailedPurchasesModule: React.FC = () => {
   const { detailedInvoices, addDetailedInvoice, ingredients, suppliers, themeMode } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   const [viewMode, setViewMode] = useState<'list' | 'create'>('list');
   const [searchTerm, setSearchTerm] = useState<string>('');

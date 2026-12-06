@@ -27,7 +27,7 @@ export const CombosModule: React.FC = () => {
     themeMode
   } = useApp();
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Obtener todas las recetas finales de carta (excluyendo subrecetas base)
   const allFinalProducts = menuConfig.lines

@@ -20,6 +20,9 @@ import {
 import { useApp } from '../context/AppContext';
 import type { Product, BomItem, QuickModifier, FlavorSlotConfig, ServingOptionConfig } from '../types';
 import { SearchableSelect, type SearchableOption } from './SearchableSelect';
+import { ColorFigure } from './ui/ColorFigure';
+import { SodaIcon } from './ui/SodaIcons';
+import type { FoodCostCupData, FoodCostLayer } from '../lib/colorfigures/figures';
 
 export const RecipesModule: React.FC = () => {
   const {
@@ -30,9 +33,12 @@ export const RecipesModule: React.FC = () => {
     updateProductRecipe,
     addRecipeCategory,
     themeMode,
+    brandHex,
     toppingsMaster
   } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
+  const [showCupXray, setShowCupXray] = useState<boolean>(true);
+  const [showCupLabels, setShowCupLabels] = useState<boolean>(true);
 
   // Insumos ordenados alfabéticamente A-Z para el BOM
   const sortedIngredients = useMemo(() => {
@@ -307,6 +313,72 @@ export const RecipesModule: React.FC = () => {
   // Precio Piso de Quiebre (Techo máximo 45% FC)
   const floorPrice45 = edibleCost > 0 ? Number((edibleCost / 0.45).toFixed(2)) : 0;
 
+  // Datos para el vaso didáctico Colorfigures de Food Cost por capas
+  const foodCostCupData = useMemo<FoodCostCupData>(() => {
+    const isSub = Boolean(
+      selectedProduct &&
+        (selectedProduct.recipeType === 'base' ||
+          selectedProduct.recipeType === 'intermedia' ||
+          selectedProduct.sku.startsWith('SUB-'))
+    );
+    const LAYER_COLORS = ['#ef6a4c', '#f4b829', '#3aa57a', '#5a79c2', '#8c6bb5'];
+    const rawEntries: Array<{ label: string; cost: number }> = [];
+
+    edibleBomItems.forEach(b => {
+      const ing = ingredients.find(i => i.id === b.ingredientId);
+      const cost = ing ? ing.costPerUnit * b.quantity : 0;
+      if (cost > 0.001) {
+        const shortName = (ing?.name || b.ingredientId).split(' ').slice(0, 2).join(' ');
+        rawEntries.push({ label: shortName, cost });
+      }
+    });
+
+    if (slotsCost > 0.001) {
+      rawEntries.push({ label: 'Variantes', cost: slotsCost });
+    }
+    if (!isSub && disposablesCost > 0.001) {
+      rawEntries.push({ label: 'Descartables', cost: disposablesCost });
+    }
+
+    rawEntries.sort((a, b) => b.cost - a.cost);
+    const top = rawEntries.slice(0, 4);
+    const restCost = rawEntries.slice(4).reduce((acc, x) => acc + x.cost, 0);
+    if (restCost > 0.001) {
+      top.push({ label: 'Otros insumos', cost: restCost });
+    }
+
+    const refPrice = isSub ? Math.max(edibleCost, 0.01) : Math.max(selectedProduct?.price || 0, 0.01);
+    const layers: FoodCostLayer[] = top.map((item, idx) => ({
+      label: item.label,
+      cost: Number(item.cost.toFixed(2)),
+      pct: Number(((item.cost / refPrice) * 100).toFixed(1)),
+      color: LAYER_COLORS[idx % LAYER_COLORS.length]
+    }));
+
+    const marginPct = isSub ? 0 : Math.max(0, Number((100 - currentFoodCostPercent).toFixed(1)));
+
+    return {
+      layers,
+      marginPct,
+      foodCostPct: currentFoodCostPercent,
+      price: selectedProduct?.price || 0,
+      totalCost: edibleCost,
+      xray: showCupXray,
+      showLabels: showCupLabels,
+      isSubrecipe: isSub
+    };
+  }, [
+    selectedProduct,
+    edibleBomItems,
+    slotsCost,
+    disposablesCost,
+    edibleCost,
+    currentFoodCostPercent,
+    ingredients,
+    showCupXray,
+    showCupLabels
+  ]);
+
   // Iniciar edición de receta existente
   const openEditModal = (prod: Product) => {
     setEditProductName(prod.name);
@@ -475,7 +547,7 @@ export const RecipesModule: React.FC = () => {
             Módulo de Ingeniería de Menú & Recetas
           </span>
           <h2 className="text-xl font-black flex items-center gap-2 mt-0.5">
-            <BookOpen className={`w-5 h-5 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+            <SodaIcon name="recipe" size={22} />
             <span>Recetas (BOM) & Calculadora de Food Cost (45%)</span>
           </h2>
         </div>
@@ -806,7 +878,7 @@ export const RecipesModule: React.FC = () => {
 
               <div className={`p-3.5 rounded-2xl border ${isLight ? 'bg-cyan-50/70 border-cyan-200 text-cyan-900' : 'bg-cyan-500/10 border-cyan-500/30'}`}>
                 <span className={`text-[10px] font-bold uppercase flex items-center gap-1 ${isLight ? 'text-cyan-800' : 'text-cyan-300'}`}>
-                  🛍️ Descartables Llevar
+                  <SodaIcon name="bag" size={14} /> Descartables Llevar
                 </span>
                 <div className={`text-xl font-black mt-0.5 ${isLight ? 'text-cyan-900' : 'text-cyan-400'}`}>
                   S/ {disposablesCost.toFixed(2)}
@@ -814,6 +886,106 @@ export const RecipesModule: React.FC = () => {
                 <span className={`text-[10px] font-mono ${isLight ? 'text-cyan-700/80' : 'text-cyan-200/70'}`}>
                   Total Llevar: S/ {totalBOMCost.toFixed(2)}
                 </span>
+              </div>
+            </div>
+
+            {/* Radiografía Didáctica de Food Cost (Colorfigures) */}
+            <div className="cf-card p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-slate-500">
+                    Radiografía Visual del Escandallo (BOM)
+                  </span>
+                  <h4 className="text-sm font-black">
+                    Composición de Costos vs. Margen Bruto
+                  </h4>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCupXray(prev => !prev)}
+                    className={`cf-pill cursor-pointer transition-all ${
+                      showCupXray
+                        ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300 border-amber-500/50 font-black'
+                        : 'opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    {showCupXray ? '● Rayos X ON' : '○ Rayos X OFF'}
+                  </button>
+                  {showCupXray && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCupLabels(prev => !prev)}
+                      className={`cf-pill cursor-pointer transition-all ${
+                        showCupLabels
+                          ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/50 font-black'
+                          : 'opacity-70 hover:opacity-100'
+                      }`}
+                    >
+                      {showCupLabels ? '● Etiquetas' : '○ Sin etiquetas'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <div className="md:col-span-5 flex justify-center">
+                  <ColorFigure
+                    figureId="foodCostCup"
+                    data={foodCostCupData}
+                    brandHex={brandHex}
+                    hand={true}
+                    className="w-full max-w-[270px] aspect-[4/3]"
+                    ariaLabel={`Vaso de Food Cost para ${selectedProduct.name}`}
+                  />
+                </div>
+
+                <div className="md:col-span-7 space-y-2.5">
+                  {foodCostCupData.layers.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic">
+                      Esta receta aún no tiene insumos con costo registrado en su BOM.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {foodCostCupData.layers.map((layer, idx) => (
+                        <div
+                          key={idx}
+                          className="cf-card-soft px-3 py-1.5 flex items-center justify-between text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-3 h-3 rounded-full border border-[#231e16]/70 shrink-0"
+                              style={{ backgroundColor: layer.color }}
+                            />
+                            <span className="font-bold truncate">{layer.label}</span>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono shrink-0">
+                            <span className="text-[11px] text-slate-500">{layer.pct}%</span>
+                            <span className="font-black">S/ {layer.cost.toFixed(2)}</span>
+                          </div>
+                        </div>
+                      ))}
+
+                      {!foodCostCupData.isSubrecipe && selectedProduct.price > 0 && (
+                        <div className="cf-card-soft px-3 py-1.5 flex items-center justify-between text-xs border-emerald-500/40">
+                          <div className="flex items-center gap-2">
+                            <span className="w-3 h-3 rounded-full border border-[#231e16]/70 bg-[#93d3b0]" />
+                            <span className="font-bold">Margen Bruto (Salón)</span>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono">
+                            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
+                              {foodCostCupData.marginPct}%
+                            </span>
+                            <span className="font-black text-emerald-600 dark:text-emerald-400">
+                              S/ {Math.max(0, selectedProduct.price - edibleCost).toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 

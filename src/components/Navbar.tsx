@@ -21,9 +21,11 @@ import {
   FileText,
   Cherry,
   SlidersHorizontal,
-  ChevronRight
+  ChevronRight,
+  Palette
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { useApp, BRAND_PALETTES, type BrandColorKey } from '../context/AppContext';
+import { SodaIcon } from './ui/SodaIcons';
 
 export type NavTabType =
   | 'pos'
@@ -69,10 +71,12 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
     kdsOrders,
     themeMode,
     toggleTheme,
+    brandColor,
+    setBrandColor,
     companyConfig
   } = useApp();
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
   const [isMegaMenuOpen, setIsMegaMenuOpen] = useState(false);
 
   // Cerrar menú con tecla Escape
@@ -101,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           id: 'recipes',
           label: 'Recetas (BOM) & Food Cost',
           desc: 'Escandallos oficiales, costo real y empaques',
-          icon: <BookOpen className="w-4 h-4 text-purple-400" />
+          icon: <SodaIcon name="recipe" size={16} />
         },
         {
           id: 'toppings-master',
@@ -189,20 +193,20 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           id: 'pos',
           label: 'POS Mesas & Salón',
           desc: 'Toma de pedidos en mesa, salón, terraza y llevar',
-          icon: <ShoppingCart className="w-4 h-4 text-emerald-400" />
+          icon: <SodaIcon name="table" size={16} />
         },
         {
           id: 'kds',
           label: 'KDS Pantalla de Barra',
           desc: 'Comandas en cola, tiempos < 3 min y elección de pulpa/fruta',
-          icon: <Clock className="w-4 h-4 text-orange-400" />,
+          icon: <SodaIcon name="blender" size={16} />,
           badge: kdsOrders.length > 0 ? `${kdsOrders.length} activas` : undefined
         },
         {
           id: 'sales-history',
           label: 'Historial de Ventas',
           desc: 'Auditoría de tickets, costo de venta y Food Cost real',
-          icon: <Receipt className="w-4 h-4 text-cyan-400" />
+          icon: <SodaIcon name="coin" size={16} />
         }
       ]
     },
@@ -285,7 +289,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           {/* Logo y Razón Social */}
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-400 flex items-center justify-center shadow-md font-black text-base text-slate-950 shrink-0">
-              🥤
+              <SodaIcon name="cup" size={22} />
             </div>
             <div className="hidden md:block">
               <div className="flex items-center gap-1.5 leading-tight">
@@ -327,7 +331,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
             }`}
           >
-            <ShoppingCart className="w-4 h-4" />
+            <SodaIcon name="table" size={16} />
             <span>POS Mesas</span>
           </button>
 
@@ -342,7 +346,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
             }`}
           >
-            <Clock className="w-4 h-4" />
+            <SodaIcon name="blender" size={16} />
             <span>KDS Barra</span>
             {kdsOrders.length > 0 && (
               <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center font-mono animate-bounce font-bold">
@@ -362,7 +366,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
             }`}
           >
-            <Layers className="w-4 h-4" />
+            <SodaIcon name="fruit-fresh" size={16} />
             <span className="hidden sm:inline">Producción</span>
           </button>
         </nav>
@@ -384,17 +388,30 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
             <Settings className="w-4 h-4" />
           </button>
 
-          {/* Switch Día / Noche */}
+          {/* Switch Noche / Día / Papel & Tinta */}
           <button
             onClick={toggleTheme}
-            title={isLight ? 'Cambiar a Modo Noche' : 'Cambiar a Modo Día (Sol Carabayllo)'}
+            title={
+              themeMode === 'dark'
+                ? 'Cambiar a Modo Día'
+                : themeMode === 'light'
+                ? 'Cambiar a Tema Papel & Tinta (Didáctico)'
+                : 'Cambiar a Modo Noche'
+            }
             className={`p-2 rounded-xl border flex items-center gap-1.5 text-xs font-bold transition-all ${
-              isLight
+              themeMode === 'paper'
+                ? 'bg-[#fffdf6] border-[#231e16]/70 text-[#231e16] shadow-[0_2px_0_#d6cfbf]'
+                : isLight
                 ? 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
                 : 'bg-slate-900 border-slate-700 text-amber-400 hover:bg-slate-800'
             }`}
           >
-            {isLight ? (
+            {themeMode === 'paper' ? (
+              <>
+                <Palette className="w-4 h-4" style={{ color: 'var(--brand)' }} />
+                <span className="hidden xl:inline">Papel</span>
+              </>
+            ) : isLight ? (
               <>
                 <Sun className="w-4 h-4 text-amber-600" />
                 <span className="hidden xl:inline">Día</span>
@@ -406,6 +423,33 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
               </>
             )}
           </button>
+
+          {/* Selector rápido de color frutal en Tema Papel & Tinta */}
+          {themeMode === 'paper' && (
+            <div
+              className="hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-[#231e16]/30 bg-[#fffdf6]"
+              title="Color de marca frutal"
+            >
+              {(Object.keys(BRAND_PALETTES) as BrandColorKey[]).map(key => {
+                const pal = BRAND_PALETTES[key];
+                const active = brandColor === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setBrandColor(key)}
+                    aria-label={`Color ${pal.name}`}
+                    aria-pressed={active}
+                    title={pal.name}
+                    style={{ backgroundColor: pal.hex }}
+                    className={`w-4 h-4 rounded-full border border-[#231e16]/80 transition-transform ${
+                      active ? 'scale-110 ring-2 ring-[#231e16] ring-offset-1 ring-offset-[#fffdf6]' : 'opacity-80 hover:opacity-100'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
 
           {/* KPIs de Hoy */}
           <div className={`hidden xl:flex items-center gap-3 border px-3 py-1.5 rounded-xl text-xs ${

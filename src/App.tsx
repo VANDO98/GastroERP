@@ -21,7 +21,7 @@ import { ShoppingCart, Clock, Layers, Sparkles, Menu, Database, RefreshCw } from
 function AppContent() {
   const [activeTab, setActiveTab] = useState<NavTabType>('pos');
   const { themeMode, isInitialLoading, syncError, retrySync } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Pantalla de arranque y conexión con SQLite
   if (isInitialLoading) {

@@ -39,7 +39,7 @@ const emptyForm = (): Omit<Supplier, 'id' | 'code' | 'createdAt'> => ({
 
 export const SuppliersModule: React.FC = () => {
   const { suppliers, addSupplier, updateSupplier, themeMode } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState<SupplierCategory | 'all'>('all');

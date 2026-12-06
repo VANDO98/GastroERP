@@ -36,7 +36,7 @@ export const KardexModule: React.FC = () => {
     wastes,
     themeMode
   } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Insumo seleccionado para consultar su Kárdex
   const [selectedIngId, setSelectedIngId] = useState<string>(ingredients[0]?.id || '');

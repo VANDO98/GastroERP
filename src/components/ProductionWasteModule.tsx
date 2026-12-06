@@ -65,7 +65,7 @@ export const ProductionWasteModule: React.FC = () => {
     themeMode
   } = useApp();
 
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
   const [activeSubTab, setActiveSubTab] = useState<'prepare' | 'history' | 'wastes'>('prepare');
 
   // =========================================================================

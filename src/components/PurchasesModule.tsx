@@ -12,7 +12,7 @@ import { SearchableSelect, type SearchableOption } from './SearchableSelect';
 
 export const PurchasesModule: React.FC = () => {
   const { ingredients, purchases, addPurchase, suppliers, themeMode } = useApp();
-  const isLight = themeMode === 'light';
+  const isLight = themeMode !== 'dark';
 
   // Filtro por tipo de artículo (insumos, descartables, consumibles)
   const [activeTypeTab, setActiveTypeTab] = useState<ItemType | 'all'>('all');
