@@ -3,30 +3,66 @@ import http from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { initDatabase } from './db/database.js';
+import { db, initDatabase } from './db/database.js';
 import { seedDatabaseIfEmpty } from './db/seed.js';
 import { createApiRouter } from './routes/api.js';
+import { verifyToken } from './auth/authService.js';
 
 dotenv.config();
 
 const app = express();
+app.disable('x-powered-by');
 const server = http.createServer(app);
 
-// Habilitar CORS para peticiones desde tablets o PCs en la misma red local
-app.use(cors({ origin: '*' }));
-app.use(express.json({ limit: '15mb' }));
+const allowedOriginsRaw = (process.env.ALLOWED_ORIGINS || '').trim();
+const corsOrigin = allowedOriginsRaw
+  ? allowedOriginsRaw.split(',').map(o => o.trim()).filter(Boolean)
+  : '*';
+
+// Cabeceras básicas de seguridad HTTP
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
+// Habilitar CORS (configurable vía ALLOWED_ORIGINS en hosting público; por defecto LAN '*')
+app.use(cors({ origin: corsOrigin }));
+app.use(express.json({ limit: '5mb' }));
 
 // Configurar WebSockets para tiempo real (KDS de cocina y Mesas)
 const io = new Server(server, {
   cors: {
-    origin: '*',
-    methods: ['GET', 'POST']
+    origin: corsOrigin,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']
   }
 });
 
 // Inicializar y sembrar BD si está vacía
 initDatabase();
 seedDatabaseIfEmpty();
+
+// Middleware de autenticación para Socket.io si require_auth está activado en SQLite
+io.use((socket, next) => {
+  try {
+    const row = db.prepare('SELECT require_auth FROM security_config WHERE id = ?').get('current') as
+      | { require_auth: number }
+      | undefined;
+    const requireAuth = Boolean(row?.require_auth);
+    if (!requireAuth) return next();
+
+    const token = String(socket.handshake.auth?.token || '').trim();
+    const user = verifyToken(token);
+    if (!user) {
+      return next(new Error('No autorizado'));
+    }
+    (socket.data as any).user = user;
+    return next();
+  } catch (err: any) {
+    return next(err);
+  }
+});
 
 // Guardar referencia a io para su uso en rutas
 app.set('io', io);

@@ -3,13 +3,8 @@ import {
   Sparkles,
   Plus,
   Search,
-  CheckCircle2,
   Trash2,
   Edit3,
-  Package,
-  Layers,
-  Scale,
-  DollarSign,
   AlertCircle
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -27,6 +22,12 @@ export const ToppingsMasterModule: React.FC = () => {
   } = useApp();
 
   const isLight = themeMode !== 'dark';
+
+  // Solo categorías marcadas como variables (isSlotCategory === true)
+  const slotCategories = useMemo(
+    () => ingredientCategories.filter(c => c.isSlotCategory),
+    [ingredientCategories]
+  );
 
   // Insumos aptos para toppings ordenados alfabéticamente A-Z (excluye estrictamente descartables y productos de limpieza)
   const sortedIngredients = useMemo(() => {
@@ -52,11 +53,12 @@ export const ToppingsMasterModule: React.FC = () => {
   }, [ingredients]);
 
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [filterType, setFilterType] = useState<'all' | 'insumo' | 'subreceta'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'insumo' | 'subreceta' | 'exclude'>('all');
 
   // Modales
   const [showModal, setShowModal] = useState<boolean>(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [actionType, setActionType] = useState<'add' | 'exclude'>('add');
   const [name, setName] = useState<string>('');
   const [ingredientId, setIngredientId] = useState<string>(sortedIngredients[0]?.id || '');
   const [portionQuantity, setPortionQuantity] = useState<string>('0.010');
@@ -87,6 +89,7 @@ export const ToppingsMasterModule: React.FC = () => {
 
   const handleOpenAdd = () => {
     setEditingId(null);
+    setActionType('add');
     setName('');
     const firstIng = sortedIngredients[0];
     if (firstIng) {
@@ -100,21 +103,26 @@ export const ToppingsMasterModule: React.FC = () => {
     setDefaultPriceDelta('1.50');
     setIsActive(true);
     setHasVariants(false);
-    setVariantCategory(ingredientCategories[0]?.id || 'helados');
+    setVariantCategory(slotCategories[0]?.id || '');
     setShowIngSuggestions(false);
     setShowModal(true);
   };
 
   const handleOpenEdit = (top: ToppingMaster) => {
     setEditingId(top.id);
+    setActionType(top.actionType === 'exclude' ? 'exclude' : 'add');
     setName(top.name);
     setIngredientId(top.ingredientId);
     setPortionQuantity(top.portionQuantity.toString());
     setPortionUnit(top.portionUnit);
     setDefaultPriceDelta(top.defaultPriceDelta.toString());
     setIsActive(top.isActive !== false);
-    setHasVariants(top.hasVariants || false);
-    setVariantCategory(top.variantCategory || ingredientCategories[0]?.id || 'helados');
+    setHasVariants(top.actionType === 'exclude' ? false : (top.hasVariants || false));
+    const preferredCat =
+      top.variantCategory && slotCategories.some(c => c.id === top.variantCategory)
+        ? top.variantCategory
+        : slotCategories[0]?.id || '';
+    setVariantCategory(preferredCat);
     const linked = ingredients.find(i => i.id === top.ingredientId);
     setIngSearchInput(linked ? linked.name : '');
     setShowIngSuggestions(false);
@@ -124,17 +132,23 @@ export const ToppingsMasterModule: React.FC = () => {
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      alert('Por favor ingrese un nombre para el topping.');
+      alert('Por favor ingrese un nombre para el topping o exclusión.');
       return;
     }
 
-    const qty = parseFloat(portionQuantity) || 0.010;
+    const isExcludeMode = actionType === 'exclude';
+    const qty = isExcludeMode ? 0 : (parseFloat(portionQuantity) || 0.010);
     const priceDelta = parseFloat(defaultPriceDelta) || 0;
+    const effectiveHasVariants = isExcludeMode ? false : hasVariants;
 
     let finalIngredientId = ingredientId;
     let originType: 'insumo' | 'subreceta' = detectedOriginType;
 
-    if (hasVariants) {
+    if (effectiveHasVariants) {
+      if (!variantCategory || !slotCategories.some(c => c.id === variantCategory)) {
+        alert('Selecciona una categoría habilitada como variable (puedes activarla en Insumos & Catálogo).');
+        return;
+      }
       // Para toppings dinámicos con sabores a elegir en POS, seleccionamos un insumo de referencia de la categoría
       const refIng = ingredients.find(i => (i.category || '').toLowerCase() === variantCategory.toLowerCase()) || sortedIngredients[0];
       if (refIng) {
@@ -143,7 +157,7 @@ export const ToppingsMasterModule: React.FC = () => {
       }
     } else {
       if (!finalIngredientId) {
-        alert('Error: Todo topping fijo DEBE estar estrictamente vinculado a un insumo o subreceta de almacén para controlar stock.');
+        alert('Error: Debes vincular un insumo o subreceta de almacén para controlar el Kárdex.');
         return;
       }
       const linkedExists = ingredients.some(i => i.id === finalIngredientId);
@@ -159,28 +173,30 @@ export const ToppingsMasterModule: React.FC = () => {
         updateToppingMaster({
           ...existing,
           name: name.trim(),
+          actionType,
           linkedItemType: originType,
           ingredientId: finalIngredientId,
           portionQuantity: qty,
           portionUnit,
           defaultPriceDelta: priceDelta,
           isActive,
-          hasVariants,
-          variantCategory: hasVariants ? variantCategory : undefined,
+          hasVariants: effectiveHasVariants,
+          variantCategory: effectiveHasVariants ? variantCategory : undefined,
           allowedIngredientIds: undefined
         });
       }
     } else {
       addToppingMaster({
         name: name.trim(),
+        actionType,
         linkedItemType: originType,
         ingredientId: finalIngredientId,
         portionQuantity: qty,
         portionUnit,
         defaultPriceDelta: priceDelta,
         isActive,
-        hasVariants,
-        variantCategory: hasVariants ? variantCategory : undefined,
+        hasVariants: effectiveHasVariants,
+        variantCategory: effectiveHasVariants ? variantCategory : undefined,
         allowedIngredientIds: undefined
       });
     }
@@ -197,7 +213,12 @@ export const ToppingsMasterModule: React.FC = () => {
   // Filtrado
   const filteredToppings = toppingsMaster.filter(t => {
     const matchesSearch = t.name.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesType = filterType === 'all' || t.linkedItemType === filterType;
+    const matchesType =
+      filterType === 'all'
+        ? true
+        : filterType === 'exclude'
+        ? t.actionType === 'exclude'
+        : t.actionType !== 'exclude' && t.linkedItemType === filterType;
     return matchesSearch && matchesType;
   });
 
@@ -264,6 +285,7 @@ export const ToppingsMasterModule: React.FC = () => {
           <option value="all">Todos los Tipos</option>
           <option value="insumo">Insumos Frescos / Abarrotes</option>
           <option value="subreceta">Subrecetas / Pulpas de Rescate</option>
+          <option value="exclude">Exclusiones (SIN insumo)</option>
         </select>
       </div>
 
@@ -310,9 +332,11 @@ export const ToppingsMasterModule: React.FC = () => {
                     >
                       <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
                         <div className="flex items-center gap-2">
-                          <span className="text-amber-500">✨</span>
+                          <span className={top.actionType === 'exclude' ? 'text-rose-500' : 'text-amber-500'}>
+                            {top.actionType === 'exclude' ? '🚫' : '✨'}
+                          </span>
                           <span>{top.name}</span>
-                          {top.hasVariants && (
+                          {top.hasVariants && top.actionType !== 'exclude' && (
                             <span className="text-[9px] bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 px-1.5 py-0.2 rounded font-bold">
                               ✨ Con Variantes
                             </span>
@@ -321,7 +345,11 @@ export const ToppingsMasterModule: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4">
-                        {top.hasVariants ? (
+                        {top.actionType === 'exclude' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30">
+                            🚫 Exclusión (SIN)
+                          </span>
+                        ) : top.hasVariants ? (
                           <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30">
                             ✨ Selección en POS
                           </span>
@@ -346,7 +374,7 @@ export const ToppingsMasterModule: React.FC = () => {
                               </span>
                             </div>
                             <span className="text-[10px] font-mono text-slate-400">
-                              Categoría: <strong className="text-white">{catObj ? `${catObj.icon || '📦'} ${catObj.name}` : top.variantCategory || 'Sabores/Variantes'}</strong>
+                              Categoría: <strong className={isLight ? 'text-slate-900' : 'text-white'}>{catObj ? `${catObj.icon || '📦'} ${catObj.label || catObj.name}` : top.variantCategory || 'Sabores/Variantes'}</strong>
                             </span>
                           </div>
                         ) : (
@@ -362,14 +390,22 @@ export const ToppingsMasterModule: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 text-center font-mono font-bold text-amber-600 dark:text-amber-400">
-                        {top.portionQuantity} {top.portionUnit}
-                        <span className="block text-[10px] text-slate-400 font-normal">
-                          {top.hasVariants ? 'Porción por sabor' : `Costo: S/ ${portionCost.toFixed(2)}`}
-                        </span>
+                        {top.actionType === 'exclude' ? (
+                          <span className="text-rose-600 dark:text-rose-400 font-black text-[11px]">
+                            Anula 100% BOM
+                          </span>
+                        ) : (
+                          <>
+                            {top.portionQuantity} {top.portionUnit}
+                            <span className="block text-[10px] text-slate-400 font-normal">
+                              {top.hasVariants ? 'Porción por sabor' : `Costo: S/ ${portionCost.toFixed(2)}`}
+                            </span>
+                          </>
+                        )}
                       </td>
 
                       <td className="py-3 px-3 text-right font-mono font-black text-emerald-600 dark:text-emerald-400">
-                        + S/ {top.defaultPriceDelta.toFixed(2)}
+                        {top.defaultPriceDelta > 0 ? `+ S/ ${top.defaultPriceDelta.toFixed(2)}` : 'Sin recargo'}
                       </td>
 
                       <td className="py-3 px-3 text-center">
@@ -417,102 +453,181 @@ export const ToppingsMasterModule: React.FC = () => {
       {/* ================= MODAL CREAR / EDITAR TOPPING ================= */}
       {showModal && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="font-black text-base text-white flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-amber-400" />
-                <span>{editingId ? 'Editar Topping' : 'Nuevo Topping Maestro'}</span>
+          <div className={`border rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto ${
+            isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-800 text-white'
+          }`}>
+            <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+              <h3 className="font-black text-base flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-amber-500" />
+                <span>{editingId ? 'Editar Regla de Topping' : 'Nuevo Topping o Exclusión'}</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setShowModal(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center font-bold"
+                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${
+                  isLight ? 'bg-slate-100 text-slate-600 hover:bg-slate-200' : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleSave} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Nombre Comercial del Topping</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej: Mango en Cubitos (10g) o + Bola de Helado"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              {/* Selector de Modo: Fijo vs Variantes */}
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div>
-                  <span className="text-xs font-bold text-slate-200 block">¿Requiere elegir sabor o variante en POS?</span>
-                  <span className="text-[10px] text-slate-400">
-                    {hasVariants ? 'El cajero elegirá un sabor/opción en tiempo real.' : 'Descuenta siempre un insumo fijo específico.'}
-                  </span>
-                </div>
+              {/* Selector de Tipo de Acción */}
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setHasVariants(!hasVariants)}
-                  className={`px-3 py-1.5 rounded-xl font-bold text-xs border transition-all ${
-                    hasVariants
-                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 ring-1 ring-cyan-500/30'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  onClick={() => {
+                    setActionType('add');
+                    if (defaultPriceDelta === '0.00' || defaultPriceDelta === '0') setDefaultPriceDelta('1.50');
+                  }}
+                  className={`p-2.5 rounded-xl border text-xs font-black transition-all cursor-pointer ${
+                    actionType === 'add'
+                      ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
+                      : isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                   }`}
                 >
-                  {hasVariants ? '✓ Con Variantes' : '— Insumo Fijo'}
+                  ➕ Adicional / Extra
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionType('exclude');
+                    setHasVariants(false);
+                    setDefaultPriceDelta('0.00');
+                    if ((!name.trim() || name.trim().startsWith('Sin ')) && selectedIng) {
+                      setName(`Sin ${selectedIng.name}`);
+                    }
+                  }}
+                  className={`p-2.5 rounded-xl border text-xs font-black transition-all cursor-pointer ${
+                    actionType === 'exclude'
+                      ? 'bg-rose-600 text-white border-rose-500 shadow'
+                      : isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  🚫 Exclusión (SIN)
                 </button>
               </div>
 
-              {hasVariants ? (
-                /* MODO VARIANTES: Seleccionar la categoría dinámica de donde saldrán los sabores/opciones */
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {actionType === 'exclude' ? 'Nombre de la Exclusión (ej. Sin Azúcar, Sin Mayonesa)' : 'Nombre Comercial del Topping'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder={actionType === 'exclude' ? 'Ej: Sin Azúcar o Sin Mayonesa' : 'Ej: Mango en Cubitos (10g) o + Bola de Helado'}
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  className={`w-full border rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-amber-500 ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                  }`}
+                />
+              </div>
+
+              {/* Selector de Modo: Fijo vs Variantes (solo aplica para Adicionales) */}
+              {actionType !== 'exclude' && (
+                <div className={`flex items-center justify-between p-3 rounded-xl border ${
+                  isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'
+                }`}>
+                  <div>
+                    <span className="text-xs font-bold block">¿Requiere elegir sabor o variante en POS?</span>
+                    <span className="text-[10px] text-slate-500">
+                      {hasVariants ? 'El cajero elegirá un sabor/opción en tiempo real.' : 'Descuenta siempre un insumo fijo específico.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !hasVariants;
+                      setHasVariants(next);
+                      if (next && (!variantCategory || !slotCategories.some(c => c.id === variantCategory))) {
+                        setVariantCategory(slotCategories[0]?.id || '');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-bold text-xs border transition-all ${
+                      hasVariants
+                        ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border-cyan-500/40 ring-1 ring-cyan-500/30'
+                        : isLight
+                        ? 'bg-white text-slate-700 border-slate-300'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {hasVariants ? '✓ Con Variantes' : '— Insumo Fijo'}
+                  </button>
+                </div>
+              )}
+
+              {hasVariants && actionType !== 'exclude' ? (
+                /* MODO VARIANTES: Seleccionar la categoría habilitada como variable (isSlotCategory === true) */
                 <div className="p-3 bg-cyan-950/20 border border-cyan-500/30 rounded-2xl space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                    <label className="text-xs font-bold text-cyan-700 dark:text-cyan-300 flex items-center gap-1.5">
                       <span>✨</span>
-                      <span>Categoría de Insumos para Elegir en POS</span>
+                      <span>Categoría Variable para Elegir en POS</span>
                     </label>
-                    <span className="text-[10px] text-cyan-400 font-mono font-bold">Selección Dinámica</span>
+                    <span className="text-[10px] text-cyan-600 dark:text-cyan-400 font-mono font-bold">
+                      {slotCategories.length} habilitadas
+                    </span>
                   </div>
-                  <select
-                    value={variantCategory}
-                    onChange={e => {
-                      const newCat = e.target.value;
-                      setVariantCategory(newCat);
-                      const sample = ingredients.find(i => (i.category || '').toLowerCase() === newCat.toLowerCase());
-                      if (sample) setPortionUnit(sample.unit);
-                    }}
-                    className="w-full bg-slate-950 border border-cyan-500/50 text-white rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-cyan-400"
-                  >
-                    {ingredientCategories.map(cat => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.icon || '📦'} {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[10px] text-slate-400 leading-tight">
-                    En el POS se mostrarán todos los insumos activos de esta categoría (ej. Sabores de Helado, Panes, Salsas). El insumo que elija el cliente será el que se descuente del inventario.
+                  {slotCategories.length === 0 ? (
+                    <div className={`p-2.5 rounded-xl border text-[11px] font-semibold ${
+                      isLight ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+                    }`}>
+                      No hay categorías habilitadas como variables. Actívalas con el toggle <b>"Categoría Variable (Slot)"</b> en <i>Insumos & Catálogo</i>.
+                    </div>
+                  ) : (
+                    <select
+                      value={variantCategory}
+                      onChange={e => {
+                        const newCat = e.target.value;
+                        setVariantCategory(newCat);
+                        const sample = ingredients.find(i => (i.category || '').toLowerCase() === newCat.toLowerCase());
+                        if (sample) setPortionUnit(sample.unit);
+                      }}
+                      className={`w-full border border-cyan-500/50 rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-cyan-400 ${
+                        isLight ? 'bg-white text-slate-900' : 'bg-slate-950 text-white'
+                      }`}
+                    >
+                      {slotCategories.map(cat => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.icon || '📦'} {cat.label || cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <p className="text-[10px] text-slate-500 leading-tight">
+                    Solo se listan las categorías habilitadas como variables (ej. Sabores de Helado, Tipos de Pan, Frutas). El insumo que elija el cliente será el que se descuente del inventario.
                   </p>
                 </div>
               ) : (
-                /* MODO INSUMO FIJO: Búsqueda predictiva */
+                /* MODO INSUMO FIJO O EXCLUSIÓN: Búsqueda predictiva */
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-bold text-amber-300">
-                      Insumo o Subreceta a Descontar (Búsqueda predictiva)
+                    <label className={`text-xs font-bold ${
+                      actionType === 'exclude' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-300'
+                    }`}>
+                      {actionType === 'exclude'
+                        ? 'Insumo a EXCLUIR del inventario (Anula 100% en BOM)'
+                        : 'Insumo o Subreceta a Descontar (Búsqueda predictiva)'}
                     </label>
                     <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
                       detectedOriginType === 'subreceta'
-                        ? 'bg-purple-500/20 text-purple-300 border-purple-500/40'
-                        : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        ? 'bg-purple-500/20 text-purple-600 dark:text-purple-300 border-purple-500/40'
+                        : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
                     }`}>
                       {detectedOriginType === 'subreceta' ? '🥣 Subreceta / Base' : '🌱 Insumo de Almacén'}
                     </span>
                   </div>
 
                   <div className="relative">
-                    <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 focus-within:border-amber-500">
+                    <div className={`flex items-center border rounded-xl px-2.5 py-1.5 focus-within:border-amber-500 ${
+                      isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
+                    }`}>
                       <Search className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
                       <input
                         type="text"
@@ -523,17 +638,21 @@ export const ToppingsMasterModule: React.FC = () => {
                           setShowIngSuggestions(true);
                         }}
                         onFocus={() => setShowIngSuggestions(true)}
-                        className="w-full bg-transparent text-white text-xs font-semibold focus:outline-none"
+                        className={`w-full bg-transparent text-xs font-semibold focus:outline-none ${
+                          isLight ? 'text-slate-900' : 'text-white'
+                        }`}
                       />
                       {ingredientId && (
-                        <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 shrink-0">
+                        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 shrink-0">
                           Seleccionado
                         </span>
                       )}
                     </div>
 
                     {showIngSuggestions && filteredIngSuggestions.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 bg-slate-950 border border-slate-700 rounded-xl shadow-2xl z-20 max-h-48 overflow-y-auto divide-y divide-slate-800">
+                      <div className={`absolute left-0 right-0 top-full mt-1 border rounded-xl shadow-2xl z-20 max-h-48 overflow-y-auto divide-y ${
+                        isLight ? 'bg-white border-slate-300 divide-slate-200' : 'bg-slate-950 border-slate-700 divide-slate-800'
+                      }`}>
                         {filteredIngSuggestions.map(ing => (
                           <button
                             key={ing.id}
@@ -542,19 +661,26 @@ export const ToppingsMasterModule: React.FC = () => {
                               setIngredientId(ing.id);
                               setIngSearchInput(ing.name);
                               setPortionUnit(ing.unit);
+                              if (actionType === 'exclude' && (!name.trim() || name.trim().startsWith('Sin '))) {
+                                setName(`Sin ${ing.name}`);
+                              }
                               setShowIngSuggestions(false);
                             }}
-                            className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-slate-800/80 transition-colors ${
-                              ingredientId === ing.id ? 'bg-amber-500/10 text-amber-300' : 'text-slate-200'
+                            className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors ${
+                              ingredientId === ing.id
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : isLight
+                                ? 'text-slate-800 hover:bg-slate-100'
+                                : 'text-slate-200 hover:bg-slate-800/80'
                             }`}
                           >
                             <div>
                               <span className="font-bold">{ing.name}</span>
-                              <span className="text-[10px] text-slate-400 ml-2">
+                              <span className="text-[10px] text-slate-500 ml-2">
                                 ({ing.itemType === 'subreceta' ? '🥣 Subreceta' : '🌱 Insumo'})
                               </span>
                             </div>
-                            <span className="text-[10px] font-mono text-slate-400">
+                            <span className="text-[10px] font-mono text-slate-500">
                               Stock: {ing.stock.toFixed(2)} {ing.unit} • S/ {ing.costPerUnit.toFixed(2)}/{ing.unit}
                             </span>
                           </button>
@@ -563,64 +689,82 @@ export const ToppingsMasterModule: React.FC = () => {
                     )}
                   </div>
                   {selectedIng && (
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Seleccionado: <strong className="text-white">{selectedIng.name}</strong> • Stock actual: <strong className="text-amber-400">{selectedIng.stock.toFixed(2)} {selectedIng.unit}</strong>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Seleccionado: <strong>{selectedIng.name}</strong> • Stock actual: <strong className="text-amber-600 dark:text-amber-400">{selectedIng.stock.toFixed(2)} {selectedIng.unit}</strong>
                     </p>
                   )}
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Recargo en Carta (S/)</label>
+                <label className="block text-xs font-bold mb-1">Recargo en Carta (S/)</label>
                 <input
                   type="number"
                   step="any"
                   required
                   value={defaultPriceDelta}
                   onChange={e => setDefaultPriceDelta(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 text-white font-mono rounded-xl p-2.5 text-xs font-bold focus:outline-none"
+                  className={`w-full border font-mono rounded-xl p-2.5 text-xs font-bold focus:outline-none ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                  }`}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Porción a Descontar</label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    placeholder="Ej. 0.010 para 10g"
-                    value={portionQuantity}
-                    onChange={e => setPortionQuantity(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 text-white font-mono rounded-xl p-2.5 text-xs font-bold focus:outline-none"
-                  />
+              {actionType === 'exclude' ? (
+                <div className={`p-3 rounded-xl border text-[11px] font-semibold ${
+                  isLight ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-rose-950/30 border-rose-500/30 text-rose-200'
+                }`}>
+                  🚫 Al activar esta opción en el POS, el ERP tachará el insumo en la pantalla KDS y <strong>no lo descontará del inventario FIFO ni lo sumará al Food Cost</strong>.
                 </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Porción a Descontar</label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      placeholder="Ej. 0.010 para 10g"
+                      value={portionQuantity}
+                      onChange={e => setPortionQuantity(e.target.value)}
+                      className={`w-full border font-mono rounded-xl p-2.5 text-xs font-bold focus:outline-none ${
+                        isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                      }`}
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Unidad</label>
-                  <select
-                    value={portionUnit}
-                    onChange={e => setPortionUnit(e.target.value as any)}
-                    className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-semibold focus:outline-none"
-                  >
-                    <option value="kg">Kilos (kg)</option>
-                    <option value="L">Litros (L)</option>
-                    <option value="und">Unidades (und)</option>
-                  </select>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Unidad</label>
+                    <select
+                      value={portionUnit}
+                      onChange={e => setPortionUnit(e.target.value as any)}
+                      className={`w-full border rounded-xl p-2.5 text-xs font-semibold focus:outline-none ${
+                        isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                      }`}
+                    >
+                      <option value="kg">Kilos (kg)</option>
+                      <option value="L">Litros (L)</option>
+                      <option value="und">Unidades (und)</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <div className={`flex items-center justify-between p-3 rounded-xl border ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950 border-slate-800'
+              }`}>
                 <div>
-                  <span className="text-xs font-bold text-slate-200 block">Estado del Topping</span>
-                  <span className="text-[10px] text-slate-400">Si está inactivo, no aparecerá en el POS</span>
+                  <span className="text-xs font-bold block">Estado en Catálogo</span>
+                  <span className="text-[10px] text-slate-500">Si está inactivo, no aparecerá en el POS</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsActive(!isActive)}
                   className={`px-3 py-1.5 rounded-xl font-bold text-xs border transition-all ${
                     isActive
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                      : isLight
+                      ? 'bg-white text-slate-600 border-slate-300'
                       : 'bg-slate-800 text-slate-400 border-slate-700'
                   }`}
                 >
@@ -632,7 +776,9 @@ export const ToppingsMasterModule: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="flex-1 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs"
+                  className={`flex-1 py-3 font-bold rounded-xl text-xs ${
+                    isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
                 >
                   Cancelar
                 </button>
@@ -640,7 +786,7 @@ export const ToppingsMasterModule: React.FC = () => {
                   type="submit"
                   className="flex-1 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs shadow-lg shadow-amber-500/20 active:scale-95"
                 >
-                  {editingId ? 'ACTUALIZAR TOPPING' : 'GUARDAR TOPPING'}
+                  {editingId ? 'ACTUALIZAR REGLA' : 'GUARDAR EN CATÁLOGO'}
                 </button>
               </div>
             </form>

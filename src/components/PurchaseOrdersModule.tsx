@@ -8,17 +8,11 @@ import {
   Truck,
   Printer,
   Send,
-  Building2,
-  Calendar,
   DollarSign,
-  AlertCircle,
-  ArrowRight,
   Eye,
   Trash2,
-  Share2,
   XCircle,
-  Copy,
-  X
+  Copy
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type {
@@ -95,7 +89,7 @@ export const PurchaseOrdersModule: React.FC = () => {
   const [canjeNumber, setCanjeNumber] = useState<string>('');
   const [canjeDate, setCanjeDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [canjePaymentType, setCanjePaymentType] = useState<'Contado' | 'Al crédito (1 cuotas pend.)'>('Contado');
-  const [canjeWarehouse, setCanjeWarehouse] = useState<string>('Almacén Principal Carabayllo');
+  const [canjeWarehouse, setCanjeWarehouse] = useState<string>('Almacén Principal');
   const [canjeItems, setCanjeItems] = useState<Array<{
     ingredientId: string;
     code: string;
@@ -207,7 +201,7 @@ export const PurchaseOrdersModule: React.FC = () => {
     setCanjeNumber('');
     setCanjeDate(new Date().toISOString().split('T')[0]);
     setCanjePaymentType('Contado');
-    setCanjeWarehouse('Almacén Principal Carabayllo');
+    setCanjeWarehouse('Almacén Principal');
 
     const mapped = po.items.map(item => {
       const ing = ingredients.find(i => i.id === item.ingredientId);

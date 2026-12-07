@@ -2,32 +2,25 @@ import React, { useState, useMemo } from 'react';
 import {
   Receipt,
   Search,
-  Calendar,
-  DollarSign,
-  TrendingUp,
-  Percent,
-  ShoppingBag,
   Layers,
-  Clock,
   Eye,
-  Filter,
   CreditCard,
   Smartphone,
   Banknote,
-  CheckCircle2,
-  ChevronRight,
-  Info
+  Wallet
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Order, OrderItem } from '../types';
+import { CashShiftPanel } from './CashShiftPanel';
 
 type DateFilterType = 'hoy' | 'ayer' | '7dias' | 'mes' | 'todos' | 'custom';
 type ChannelFilterType = 'todos' | 'para_mesa' | 'para_llevar';
-type PaymentFilterType = 'todos' | 'efectivo' | 'yape_plin' | 'tarjeta';
+type PaymentFilterType = 'todos' | 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto';
 
 export const SalesHistoryModule: React.FC = () => {
-  const { orders, themeMode, ingredients, menuConfig } = useApp();
+  const { orders, themeMode, ingredients, menuConfig, activeCashShift } = useApp();
   const isLight = themeMode !== 'dark';
+  const [activeSubTab, setActiveSubTab] = useState<'history' | 'cash-shift'>('history');
 
   // Filtros
   const [dateFilter, setDateFilter] = useState<DateFilterType>('hoy');
@@ -145,13 +138,52 @@ export const SalesHistoryModule: React.FC = () => {
             <span className="p-2 rounded-xl bg-gradient-to-tr from-blue-500 to-cyan-500 text-slate-950 font-black shadow-md">
               <Receipt className="w-5 h-5" />
             </span>
-            <h1 className="text-2xl font-black tracking-tight">Historial de Ventas & Auditoría de Costos</h1>
+            <h1 className="text-2xl font-black tracking-tight">Historial de Ventas, Costos & Arqueo de Caja</h1>
           </div>
           <p className={`text-xs mt-1 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-            Auditoría pormenorizada de tickets cerrados, costo real de alimentos (COGS), márgenes de ganancia y trazabilidad de empaques.
+            Auditoría pormenorizada de tickets cerrados, costo real de alimentos (COGS), IGV y control de caja por turno.
           </p>
         </div>
+
+        <div className={`inline-flex p-1 rounded-2xl border gap-1 self-start ${
+          isLight ? 'bg-slate-200/80 border-slate-300' : 'bg-slate-900 border-slate-800'
+        }`}>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('history')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+              activeSubTab === 'history'
+                ? 'bg-blue-600 text-white shadow'
+                : isLight
+                ? 'text-slate-700 hover:bg-slate-300/60'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Receipt className="w-3.5 h-3.5" />
+            <span>Ventas & COGS</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('cash-shift')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+              activeSubTab === 'cash-shift'
+                ? 'bg-emerald-600 text-white shadow'
+                : isLight
+                ? 'text-slate-700 hover:bg-slate-300/60'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5" />
+            <span>Caja & Arqueo Z</span>
+            <span className={`w-2 h-2 rounded-full ${activeCashShift ? 'bg-emerald-300' : 'bg-amber-400'}`} />
+          </button>
+        </div>
       </div>
+
+      {activeSubTab === 'cash-shift' ? (
+        <CashShiftPanel />
+      ) : (
+      <>
 
       {/* Tarjetas de Resumen Ejecutivo (KPIs en Vivo) */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
@@ -335,6 +367,7 @@ export const SalesHistoryModule: React.FC = () => {
               <option value="efectivo">Efectivo</option>
               <option value="yape_plin">Yape / Plin</option>
               <option value="tarjeta">Tarjeta (POS)</option>
+              <option value="mixto">Pago Mixto</option>
             </select>
           </div>
 
@@ -435,6 +468,11 @@ export const SalesHistoryModule: React.FC = () => {
                               <CreditCard className="w-3.5 h-3.5 text-blue-500" />
                               <span>Tarjeta</span>
                             </>
+                          ) : order.paymentMethod === 'mixto' ? (
+                            <>
+                              <Layers className="w-3.5 h-3.5 text-orange-500" />
+                              <span>Mixto</span>
+                            </>
                           ) : (
                             <>
                               <Banknote className="w-3.5 h-3.5 text-emerald-500" />
@@ -509,70 +547,76 @@ export const SalesHistoryModule: React.FC = () => {
 
       {/* ================= MODAL DE AUDITORÍA PROFUNDA DE LA ORDEN ================= */}
       {selectedOrder && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto text-slate-100">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className={`border rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto ${
+            isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-800 text-slate-100'
+          }`}>
             {/* Cabecera del Modal */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-black text-lg text-blue-400">
+                  <span className={`font-mono font-black text-lg ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
                     Ticket #{selectedOrder.ticketNumber}
                   </span>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                       selectedOrder.orderType === 'para_llevar'
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        ? isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                        : isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                     }`}
                   >
                     {selectedOrder.orderType === 'para_llevar' ? '🛍️ Para Llevar' : '🍽️ En Mesa'}
                   </span>
                 </div>
-                <div className="text-xs text-slate-400 mt-0.5">
+                <div className={`text-xs mt-0.5 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                   {selectedOrder.tableName} • {new Date(selectedOrder.createdAt).toLocaleString()}
                 </div>
               </div>
 
               <button
                 onClick={() => setSelectedOrder(null)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center font-bold"
+                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${
+                  isLight ? 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200' : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
               >
                 ✕
               </button>
             </div>
 
             {/* Resumen Financiero del Ticket */}
-            <div className="grid grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
+            <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl border ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+            }`}>
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">Total Venta</span>
-                <div className="text-lg font-black text-emerald-400">
+                <span className={`text-[10px] uppercase font-bold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>Total Venta</span>
+                <div className={`text-lg font-black ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                   S/ {selectedOrder.total.toFixed(2)}
                 </div>
               </div>
 
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">Costo Alimentos</span>
-                <div className="text-lg font-black text-rose-400">
+                <span className={`text-[10px] uppercase font-bold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>Costo Alimentos</span>
+                <div className={`text-lg font-black ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>
                   S/ {selectedOrder.totalFoodCost.toFixed(2)}
                 </div>
               </div>
 
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">Ganancia Bruta</span>
-                <div className="text-lg font-black text-cyan-400">
+                <span className={`text-[10px] uppercase font-bold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>Ganancia Bruta</span>
+                <div className={`text-lg font-black ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
                   S/ {(selectedOrder.total - selectedOrder.totalFoodCost).toFixed(2)}
                 </div>
               </div>
 
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">Food Cost</span>
+                <span className={`text-[10px] uppercase font-bold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>Food Cost</span>
                 <div
                   className={`text-lg font-black ${
                     (selectedOrder.totalFoodCost / selectedOrder.total) <= 0.30
-                      ? 'text-emerald-400'
+                      ? isLight ? 'text-emerald-700' : 'text-emerald-400'
                       : (selectedOrder.totalFoodCost / selectedOrder.total) <= 0.45
-                      ? 'text-amber-400'
-                      : 'text-rose-400'
+                      ? isLight ? 'text-amber-700' : 'text-amber-400'
+                      : isLight ? 'text-rose-700' : 'text-rose-400'
                   }`}
                 >
                   {selectedOrder.total > 0
@@ -585,13 +629,19 @@ export const SalesHistoryModule: React.FC = () => {
 
             {/* Desglose Ítem por Ítem */}
             <div className="space-y-2">
-              <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-blue-400" />
+              <h4 className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ${
+                isLight ? 'text-slate-700' : 'text-slate-300'
+              }`}>
+                <Layers className={`w-3.5 h-3.5 ${isLight ? 'text-blue-600' : 'text-blue-400'}`} />
                 <span>Desglose de Ítems, Costos y Margen Unitario</span>
               </h4>
 
-              <div className="border border-slate-800 rounded-2xl overflow-hidden divide-y divide-slate-800">
-                <div className="px-3.5 py-2 text-[10px] font-extrabold uppercase bg-slate-950 text-slate-400 grid grid-cols-12 gap-2">
+              <div className={`border rounded-2xl overflow-hidden divide-y ${
+                isLight ? 'border-slate-200 divide-slate-200' : 'border-slate-800 divide-slate-800'
+              }`}>
+                <div className={`px-3.5 py-2 text-[10px] font-extrabold uppercase grid grid-cols-12 gap-2 ${
+                  isLight ? 'bg-slate-100 text-slate-700' : 'bg-slate-950 text-slate-400'
+                }`}>
                   <span className="col-span-4">Plato / Combo</span>
                   <span className="col-span-2 text-center">Cant. / Venta</span>
                   <span className="col-span-2 text-right">Costo BOM</span>
@@ -607,51 +657,55 @@ export const SalesHistoryModule: React.FC = () => {
                   return (
                     <div
                       key={idx}
-                      className="px-3.5 py-2.5 text-xs grid grid-cols-12 gap-2 items-center bg-slate-900/60 hover:bg-slate-800/40"
+                      className={`px-3.5 py-2.5 text-xs grid grid-cols-12 gap-2 items-center ${
+                        isLight ? 'bg-white hover:bg-slate-50' : 'bg-slate-900/60 hover:bg-slate-800/40'
+                      }`}
                     >
                       <div className="col-span-4">
-                        <div className="font-bold text-white flex items-center gap-1.5">
+                        <div className={`font-bold flex items-center gap-1.5 ${isLight ? 'text-slate-900' : 'text-white'}`}>
                           <span>{item.name}</span>
                           {item.isCombo && (
-                            <span className="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded font-bold">
+                            <span className={`text-[9px] border px-1.5 py-0.2 rounded font-bold ${
+                              isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                            }`}>
                               COMBO
                             </span>
                           )}
                         </div>
                         {item.selectedModifiers && item.selectedModifiers.length > 0 && (
-                          <div className="text-[10px] text-amber-300">
+                          <div className={`text-[10px] ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
                             + {item.selectedModifiers.map(m => m.label).join(', ')}
                           </div>
                         )}
                       </div>
 
                       <div className="col-span-2 text-center font-mono">
-                        <span className="font-bold text-white">{item.quantity}x</span>{' '}
-                        <span className="text-slate-400 text-[11px]">(S/ {item.price.toFixed(2)})</span>
-                        <div className="text-[10px] text-emerald-400 font-bold">
+                        <span className={`font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{item.quantity}x</span>{' '}
+                        <span className={`text-[11px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>(S/ {item.price.toFixed(2)})</span>
+                        <div className={`text-[10px] font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           = S/ {item.itemTotal.toFixed(2)}
                         </div>
                       </div>
 
                       <div className="col-span-2 text-right font-mono">
-                        <div className="text-slate-300">S/ {totalCost.toFixed(2)}</div>
+                        <div className={isLight ? 'text-slate-800' : 'text-slate-300'}>S/ {totalCost.toFixed(2)}</div>
                         <div className="text-[10px] text-slate-500">
                           (S/ {unitCost.toFixed(2)} c/u)
                         </div>
                       </div>
 
-                      <div className="col-span-2 text-right font-mono font-bold text-cyan-400">
+                      <div className={`col-span-2 text-right font-mono font-bold ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
                         + S/ {itemProfit.toFixed(2)}
                       </div>
 
                       <div className="col-span-2 text-center font-mono font-bold">
                         <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                          className={`text-[10px] px-1.5 py-0.5 rounded-full border ${
                             itemFc <= 30
-                              ? 'bg-emerald-500/20 text-emerald-300'
+                              ? isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                               : itemFc <= 45
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'text-rose-400 bg-rose-500/20'
+                              ? isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                              : isLight ? 'bg-rose-100 text-rose-900 border-rose-300' : 'text-rose-400 bg-rose-500/20 border-rose-500/30'
                           }`}
                         >
                           {itemFc}%
@@ -665,8 +719,10 @@ export const SalesHistoryModule: React.FC = () => {
 
             {/* Auditoría de Descartables si aplica */}
             {(selectedOrder.orderType === 'para_llevar' || (selectedOrder.disposablesCharged || 0) > 0) && (
-              <div className="p-3.5 bg-cyan-950/30 border border-cyan-800/40 rounded-2xl space-y-1.5 text-xs">
-                <div className="flex items-center justify-between font-bold text-cyan-300">
+              <div className={`p-3.5 border rounded-2xl space-y-1.5 text-xs ${
+                isLight ? 'bg-sky-50 border-sky-300' : 'bg-cyan-950/30 border-cyan-800/40'
+              }`}>
+                <div className={`flex items-center justify-between font-bold ${isLight ? 'text-sky-900' : 'text-cyan-300'}`}>
                   <span className="flex items-center gap-1.5">
                     <span>🛍️</span> Control de Descartables y Empaques:
                   </span>
@@ -674,10 +730,10 @@ export const SalesHistoryModule: React.FC = () => {
                     Cobrado al Cliente: S/ {(selectedOrder.disposablesCharged || 0).toFixed(2)}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                <div className={`grid grid-cols-2 gap-2 text-[11px] ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                   <div>
                     Costo real descontado del almacén:{' '}
-                    <span className="font-mono font-bold text-white">
+                    <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                       S/ {(selectedOrder.disposablesCostReal || 0).toFixed(2)}
                     </span>
                   </div>
@@ -686,8 +742,8 @@ export const SalesHistoryModule: React.FC = () => {
                     <span
                       className={`font-mono font-bold ${
                         (selectedOrder.disposablesCharged || 0) >= (selectedOrder.disposablesCostReal || 0)
-                          ? 'text-emerald-400'
-                          : 'text-rose-400'
+                          ? isLight ? 'text-emerald-700' : 'text-emerald-400'
+                          : isLight ? 'text-rose-700' : 'text-rose-400'
                       }`}
                     >
                       {((selectedOrder.disposablesCharged || 0) - (selectedOrder.disposablesCostReal || 0)) >= 0
@@ -699,16 +755,35 @@ export const SalesHistoryModule: React.FC = () => {
               </div>
             )}
 
-            <div className="pt-2 flex justify-end">
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className={`text-[11px] font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                Subtotal: <b>S/ {selectedOrder.subtotal.toFixed(2)}</b> • IGV (18%): <b>S/ {selectedOrder.tax.toFixed(2)}</b>
+                {selectedOrder.paymentMethod === 'mixto' && selectedOrder.paymentBreakdown ? (
+                  <>
+                    {' '}• Mixto (Ef: S/ {(selectedOrder.paymentBreakdown.efectivo || 0).toFixed(2)}, Yp: S/ {(selectedOrder.paymentBreakdown.yape_plin || 0).toFixed(2)}, Tj: S/ {(selectedOrder.paymentBreakdown.tarjeta || 0).toFixed(2)})
+                  </>
+                ) : selectedOrder.cashChange ? (
+                  <> • Vuelto: S/ {selectedOrder.cashChange.toFixed(2)}</>
+                ) : null}
+                {selectedOrder.discountAmount ? (
+                  <> • Desc.: -S/ {selectedOrder.discountAmount.toFixed(2)}</>
+                ) : null}
+              </div>
               <button
                 onClick={() => setSelectedOrder(null)}
-                className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs"
+                className={`px-5 py-2 font-bold rounded-xl text-xs border transition-colors ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                }`}
               >
                 Cerrar Detalle
               </button>
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

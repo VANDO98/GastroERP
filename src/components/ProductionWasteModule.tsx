@@ -1,26 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Layers,
   Trash2,
   Sparkles,
-  ArrowRight,
   CheckCircle2,
   Clock,
-  AlertCircle,
   Plus,
   Search,
   Eye,
   X,
-  Factory,
-  ChevronRight,
-  BarChart3,
-  AlertTriangle,
-  RefreshCw,
-  FileText,
-  Calendar,
-  Warehouse,
-  User,
-  Hash
+  Factory
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useApp } from '../context/AppContext';
@@ -29,7 +17,6 @@ import type {
   ProductionOrderItem,
   ProductionOrderIngredient,
   MeasurementUnit,
-  Product,
   BomItem
 } from '../types';
 
@@ -58,6 +45,7 @@ export const ProductionWasteModule: React.FC = () => {
   const {
     ingredients,
     menuConfig,
+    companyConfig,
     wastes,
     addWaste,
     productionOrders,
@@ -73,7 +61,7 @@ export const ProductionWasteModule: React.FC = () => {
   // =========================================================================
   const [opWarehouse, setOpWarehouse] = useState<string>('Barra Central / Zumos');
   const [opDate, setOpDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
-  const [opResponsible, setOpResponsible] = useState<string>('Operario Barra / Bruno');
+  const [opResponsible, setOpResponsible] = useState<string>('Operario Barra / Turno 1');
   const [opNotes, setOpNotes] = useState<string>('');
   const [recipeSearch, setRecipeSearch] = useState<string>('');
   const [viewingOpDetail, setViewingOpDetail] = useState<ProductionOrder | null>(null);
@@ -97,9 +85,11 @@ export const ProductionWasteModule: React.FC = () => {
       line.categories.forEach(cat => {
         cat.products.forEach(p => {
           if (p.recipeType === 'base' || p.sku.startsWith('SUB-') || (p.recipeBom && p.recipeBom.length > 0)) {
-            const matchingIng = ingredients.find(
-              i => i.code === p.sku || i.id === `ing-${p.id.replace('prod-', '').replace('rec-', '')}`
-            );
+            const derivedIngId = `ing-${p.id.replace('prod-', '').replace('rec-', '')}`;
+            const matchingIng =
+              ingredients.find(i => i.recipeId === p.id) ||
+              ingredients.find(i => i.id === derivedIngId) ||
+              ingredients.find(i => i.code === p.sku);
             list.push({
               id: p.id,
               code: p.sku,
@@ -498,7 +488,7 @@ export const ProductionWasteModule: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
               <div>
                 <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Local</label>
-                <div className="font-black text-slate-900 dark:text-white truncate">Sabor & Fruta Carabayllo</div>
+                <div className="font-black text-slate-900 dark:text-white truncate">{companyConfig?.tradeName || 'Local Principal'}</div>
               </div>
 
               <div>
@@ -758,24 +748,24 @@ export const ProductionWasteModule: React.FC = () => {
                         <th className="pb-1.5 text-right font-bold">% MERMA</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/40">
+                    <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/40'}`}>
                       {selectedRecipes.map((rec, idx) => {
                         const wasteQty = Math.max(0, rec.estimatedQuantity - rec.resultQuantity);
                         const wastePercent = rec.estimatedQuantity > 0 ? (wasteQty / rec.estimatedQuantity) * 100 : 0;
                         return (
                           <tr key={idx}>
                             <td className="py-2 font-bold text-slate-800 dark:text-slate-200">{rec.recipeName}</td>
-                            <td className="py-2 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">
+                            <td className="py-2 text-center font-mono font-black text-emerald-700 dark:text-emerald-400">
                               {rec.resultQuantity.toFixed(2)}
                             </td>
-                            <td className="py-2 text-center font-mono text-slate-400">{rec.unit}</td>
+                            <td className={`py-2 text-center font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>{rec.unit}</td>
                             <td className="py-2 text-right font-mono font-black">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] ${
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] border ${
                                 wastePercent > 10
-                                  ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                  ? isLight ? 'bg-rose-100 text-rose-900 border-rose-300' : 'bg-rose-500/20 text-rose-400 border-rose-500/30'
                                   : wastePercent > 0
-                                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                                  : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                  ? isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                                  : isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
                               }`}>
                                 {wastePercent.toFixed(1)}%
                               </span>
@@ -797,29 +787,33 @@ export const ProductionWasteModule: React.FC = () => {
                     <h3 className="text-sm font-black flex items-center gap-2 text-slate-900 dark:text-white">
                       <span className="w-2.5 h-2.5 rounded-full bg-cyan-500"></span>
                       <span>Insumos que necesitas</span>
-                      <span className="text-[11px] font-normal text-slate-400">({explodedRequiredIngredients.length} insumos requeridos)</span>
+                      <span className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>({explodedRequiredIngredients.length} insumos requeridos)</span>
                     </h3>
-                    <span className="text-xs font-mono font-black text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/20">
+                    <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-xl border ${
+                      isLight
+                        ? 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                        : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                    }`}>
                       Total Costo: S/ {totalExplodedCost.toFixed(2)}
                     </span>
                   </div>
 
                   {/* Vista Desktop / Tablet: Tabla responsiva con scroll horizontal contenido y scroll vertical */}
-                  <div className="hidden sm:block overflow-x-auto max-h-72 rounded-2xl border border-slate-200 dark:border-slate-800/80 shadow-inner">
-                    <table className="w-full text-left text-xs min-w-[700px]">
-                      <thead className={`sticky top-0 z-10 ${isLight ? 'bg-slate-100/95 text-slate-600' : 'bg-slate-950/95 text-slate-400'} backdrop-blur-sm`}>
-                        <tr className="border-b border-slate-200 dark:border-slate-800">
+                  <div className={`hidden sm:block overflow-x-auto max-h-72 rounded-2xl border shadow-inner ${isLight ? 'border-slate-200' : 'border-slate-800/80'}`}>
+                    <table className="w-full text-left text-xs min-w-[640px]">
+                      <thead className={`sticky top-0 z-10 ${isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950/95 text-slate-400'} backdrop-blur-sm`}>
+                        <tr className={`border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
                           <th className="py-2.5 px-3 font-bold">INSUMO</th>
                           <th className="py-2.5 px-2 text-center font-bold">CANT. TEÓRICA (BOM)</th>
-                          <th className="py-2.5 px-2 text-center font-bold text-cyan-600 dark:text-cyan-400">CANT. REAL RETIRADA</th>
-                          <th className="py-2.5 px-2 text-center font-bold text-amber-600 dark:text-amber-400">MERMA REPORTADA</th>
+                          <th className={`py-2.5 px-2 text-center font-bold ${isLight ? 'text-sky-800' : 'text-cyan-400'}`}>CANT. REAL RETIRADA</th>
+                          <th className={`py-2.5 px-2 text-center font-bold ${isLight ? 'text-amber-800' : 'text-amber-400'}`}>MERMA REPORTADA</th>
                           <th className="py-2.5 px-2 text-center font-bold">% MERMA REAL</th>
-                          <th className="py-2.5 px-2 text-center font-bold text-orange-600 dark:text-orange-400">TOTAL A DESCONTAR</th>
+                          <th className={`py-2.5 px-2 text-center font-bold ${isLight ? 'text-orange-700' : 'text-orange-400'}`}>TOTAL A DESCONTAR</th>
                           <th className="py-2.5 px-2 text-center font-bold">STOCK ALMACÉN</th>
                           <th className="py-2.5 px-3 text-right font-bold">VALORIZACIÓN S/</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800/40">
+                      <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/40'}`}>
                         {explodedRequiredIngredients.map((item, idx) => {
                           const realQty = item.quantityReal ?? item.quantityRequired;
                           const hasStock = item.currentStock >= realQty;
@@ -827,10 +821,10 @@ export const ProductionWasteModule: React.FC = () => {
                           return (
                             <tr key={idx} className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/30'}>
                               <td className="py-2 px-3">
-                                <span className="font-bold text-slate-900 dark:text-slate-100 block truncate">{item.ingredientName}</span>
-                                <span className="text-[10px] font-mono text-slate-400">{item.ingredientCode}</span>
+                                <span className={`font-bold block truncate ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>{item.ingredientName}</span>
+                                <span className={`text-[10px] font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>{item.ingredientCode}</span>
                               </td>
-                              <td className="py-2 px-2 text-center font-mono font-semibold text-slate-600 dark:text-slate-400">
+                              <td className={`py-2 px-2 text-center font-mono font-semibold ${isLight ? 'text-slate-700' : 'text-slate-400'}`}>
                                 {item.quantityRequired.toFixed(3)} {item.unit}
                               </td>
                               {/* Cantidad Real Retirada del Almacén */}
@@ -848,11 +842,11 @@ export const ProductionWasteModule: React.FC = () => {
                                         [item.ingredientId]: val
                                       }));
                                     }}
-                                    className={`w-20 p-1 text-center font-mono font-black rounded-lg border text-xs ${
-                                      isLight ? 'bg-cyan-50 border-cyan-300 text-cyan-900 focus:bg-white' : 'bg-cyan-950/40 border-cyan-500/50 text-cyan-300'
+                                    className={`w-16 p-1 text-center font-mono font-black rounded-lg border text-xs ${
+                                      isLight ? 'bg-sky-50 border-sky-400 text-sky-950 focus:bg-white' : 'bg-cyan-950/40 border-cyan-500/50 text-cyan-300'
                                     }`}
                                   />
-                                  <span className="text-[10px] text-slate-400 font-mono">{item.unit}</span>
+                                  <span className={`text-[10px] font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>{item.unit}</span>
                                 </div>
                               </td>
                               {/* Merma Reportada */}
@@ -871,43 +865,47 @@ export const ProductionWasteModule: React.FC = () => {
                                         [item.ingredientId]: val
                                       }));
                                     }}
-                                    className={`w-18 p-1 text-center font-mono font-bold rounded-lg border text-xs ${
+                                    className={`w-16 p-1 text-center font-mono font-bold rounded-lg border text-xs ${
                                       (ingredientWasteInput[item.ingredientId] || 0) > 0
-                                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-500 font-black'
-                                        : isLight ? 'bg-slate-50 border-slate-300 text-slate-700' : 'bg-slate-950 border-slate-700 text-slate-300'
+                                        ? isLight
+                                          ? 'bg-amber-100 border-amber-500 text-amber-950 font-black'
+                                          : 'bg-amber-500/15 border-amber-500/50 text-amber-400 font-black'
+                                        : isLight
+                                        ? 'bg-white border-slate-400 text-slate-900 placeholder:text-slate-500'
+                                        : 'bg-slate-950 border-slate-700 text-slate-300'
                                     }`}
                                   />
-                                  <span className="text-[10px] text-slate-400 font-mono">{item.unit}</span>
+                                  <span className={`text-[10px] font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>{item.unit}</span>
                                 </div>
                               </td>
                               {/* % Merma Real */}
                               <td className="py-2 px-2 text-center">
-                                <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-black ${
+                                <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-black border ${
                                   item.wastePercent > 10
-                                    ? 'bg-rose-500/20 text-rose-500 border border-rose-500/30'
+                                    ? isLight ? 'bg-rose-100 text-rose-900 border-rose-300' : 'bg-rose-500/20 text-rose-400 border-rose-500/30'
                                     : item.wastePercent > 0
-                                    ? 'bg-amber-500/20 text-amber-500 border border-amber-500/30'
-                                    : 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
+                                    ? isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                                    : isLight ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                                 }`}>
                                   {item.wastePercent.toFixed(2)}%
                                 </span>
                               </td>
                               {/* Total a Descontar (= Cantidad Real) */}
-                              <td className="py-2 px-2 text-center font-mono font-black text-orange-600 dark:text-orange-400">
+                              <td className={`py-2 px-2 text-center font-mono font-black ${isLight ? 'text-orange-700' : 'text-orange-400'}`}>
                                 {realQty.toFixed(3)} {item.unit}
                               </td>
                               {/* Stock en Almacén */}
                               <td className="py-2 px-2 text-center font-mono">
-                                <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                                  hasStock 
-                                    ? isLight ? 'text-emerald-700 bg-emerald-100 border border-emerald-200' : 'text-emerald-400 bg-emerald-500/10'
-                                    : 'text-rose-500 bg-rose-500/15 font-bold border border-rose-500/30'
+                                <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                                  hasStock
+                                    ? isLight ? 'text-emerald-900 bg-emerald-100 border-emerald-300' : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                                    : isLight ? 'text-rose-900 bg-rose-100 border-rose-300' : 'text-rose-400 bg-rose-500/15 border-rose-500/30'
                                 }`}>
                                   {item.currentStock} {item.unit}
                                 </span>
                               </td>
                               {/* Valorización Soles */}
-                              <td className="py-2 px-3 text-right font-mono font-black text-slate-900 dark:text-white">
+                              <td className={`py-2 px-3 text-right font-mono font-black ${isLight ? 'text-slate-900' : 'text-white'}`}>
                                 S/ {item.totalCost.toFixed(2)}
                               </td>
                             </tr>
@@ -995,25 +993,42 @@ export const ProductionWasteModule: React.FC = () => {
 
                   {/* Panel Informativo de Descartables Asociados para Venta/Despacho */}
                   {associatedDisposables.length > 0 && (
-                    <div className="mt-3 p-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-xs">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="font-bold text-cyan-400 flex items-center gap-1.5">
+                    <div className={`mt-3 p-3.5 rounded-2xl border text-xs ${
+                      isLight
+                        ? 'bg-sky-50 border-sky-300 text-slate-800'
+                        : 'bg-cyan-500/10 border-cyan-500/30'
+                    }`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <span className={`font-black flex items-center gap-1.5 ${isLight ? 'text-sky-900' : 'text-cyan-400'}`}>
                           <span>🛍️</span>
                           <span>Descartables Asociados para Despacho en POS ({associatedDisposables.length})</span>
                         </span>
-                        <span className="text-[10px] text-cyan-300 font-mono font-bold bg-cyan-500/20 px-2 py-0.5 rounded border border-cyan-500/40">
+                        <span className={`text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-md border ${
+                          isLight
+                            ? 'bg-sky-200/90 text-sky-950 border-sky-400'
+                            : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                        }`}>
                           Salida por Venta en POS
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-400 mb-2 leading-relaxed">
+                      <p className={`text-[11px] mb-2.5 leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-400'}`}>
                         Los descartables no se consumen durante la elaboración culinaria en cocina/barra. Su salida de almacén se registrará automáticamente cuando los platos o bebidas sean cobrados o despachados para llevar en el POS.
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {associatedDisposables.map((d, dIdx) => (
-                          <span key={dIdx} className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300 font-medium flex items-center gap-1.5">
+                          <span
+                            key={dIdx}
+                            className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 ${
+                              isLight
+                                ? 'bg-white border-sky-300 text-slate-900 shadow-sm'
+                                : 'bg-slate-950 border-slate-800 text-slate-300'
+                            }`}
+                          >
                             <span>📦</span>
                             <span>{d.ingredient.name}:</span>
-                            <strong className="text-cyan-300 font-mono">{d.quantity} {d.ingredient.unit}</strong>
+                            <strong className={`font-mono font-black ${isLight ? 'text-sky-800' : 'text-cyan-300'}`}>
+                              {d.quantity} {d.ingredient.unit}
+                            </strong>
                           </span>
                         ))}
                       </div>
@@ -1022,10 +1037,14 @@ export const ProductionWasteModule: React.FC = () => {
                 </div>
 
                 {/* BOTÓN DE ACCIÓN: FINALIZAR Y REGISTRAR PRODUCCIÓN */}
-                <div className="pt-3 mt-3 border-t border-slate-800 flex items-center justify-between gap-3">
+                <div className={`pt-3 mt-3 border-t flex items-center justify-between gap-3 ${
+                  isLight ? 'border-slate-200' : 'border-slate-800'
+                }`}>
                   <div className="text-xs">
-                    <span className="text-slate-400 block text-[10px]">Costo Valorizado Estimado</span>
-                    <span className="text-base font-mono font-black text-emerald-500">
+                    <span className={`block text-[10px] ${isLight ? 'text-slate-600 font-semibold' : 'text-slate-400'}`}>
+                      Costo Valorizado Estimado
+                    </span>
+                    <span className={`text-base font-mono font-black ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                       S/ {totalExplodedCost.toFixed(2)}
                     </span>
                   </div>
@@ -1094,7 +1113,7 @@ export const ProductionWasteModule: React.FC = () => {
                     <th className="py-3 px-4 text-right">ACCIONES</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/40">
+                <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/40'}`}>
                   {filteredProductionOrders.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-12 text-center text-slate-500">
@@ -1103,34 +1122,38 @@ export const ProductionWasteModule: React.FC = () => {
                     </tr>
                   ) : (
                     filteredProductionOrders.map(op => (
-                      <tr key={op.id} className="hover:bg-slate-800/20">
-                        <td className="py-3 px-4 font-mono font-black text-orange-400 whitespace-nowrap">
+                      <tr key={op.id} className={isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/20'}>
+                        <td className={`py-3 px-4 font-mono font-black whitespace-nowrap ${isLight ? 'text-orange-700' : 'text-orange-400'}`}>
                           {op.orderNumber}
                         </td>
-                        <td className="py-3 px-3 text-slate-400 whitespace-nowrap">
+                        <td className={`py-3 px-3 whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                           {op.preparedAt}
                         </td>
                         <td className="py-3 px-4">
                           <div className="space-y-0.5">
                             {op.items.map((it, idx) => (
-                              <div key={idx} className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                              <div key={idx} className={`font-bold flex items-center gap-1.5 ${isLight ? 'text-slate-900' : 'text-white'}`}>
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                                 <span>{it.resultQuantity} {it.unit} {it.recipeName}</span>
                               </div>
                             ))}
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-slate-400 whitespace-nowrap">
+                        <td className={`py-3 px-3 whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                           {op.warehouseName}
                         </td>
-                        <td className="py-3 px-3 font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        <td className={`py-3 px-3 font-semibold whitespace-nowrap ${isLight ? 'text-slate-800' : 'text-slate-300'}`}>
                           {op.responsibleName}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono font-black text-emerald-500 whitespace-nowrap">
+                        <td className={`py-3 px-3 text-right font-mono font-black whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           S/ {op.totalActualCost.toFixed(2)}
                         </td>
                         <td className="py-3 px-3 text-center whitespace-nowrap">
-                          <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-black border ${
+                            isLight
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                              : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                          }`}>
                             Completada
                           </span>
                         </td>
@@ -1140,7 +1163,11 @@ export const ProductionWasteModule: React.FC = () => {
                               setViewingOpDetail(op);
                               setOpDetailTab('byRecipe');
                             }}
-                            className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-orange-400 hover:bg-slate-700 transition-all"
+                            className={`p-1.5 rounded-lg border transition-all ${
+                              isLight
+                                ? 'bg-slate-100 border-slate-300 text-slate-700 hover:text-orange-700 hover:bg-slate-200'
+                                : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-orange-400 hover:bg-slate-700'
+                            }`}
                             title="Ver detalle de explosión e insumos"
                           >
                             <Eye className="w-4 h-4" />
@@ -1292,7 +1319,7 @@ export const ProductionWasteModule: React.FC = () => {
                     <th className="pb-2 text-right font-bold">COSTO S/</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/40">
+                <tbody className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-slate-800/40'}`}>
                   {filteredWastes.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-500">
@@ -1302,19 +1329,19 @@ export const ProductionWasteModule: React.FC = () => {
                   ) : (
                     filteredWastes.map(w => (
                       <tr key={w.id}>
-                        <td className="py-2 text-slate-400 font-mono text-[11px] whitespace-nowrap">
+                        <td className={`py-2 font-mono text-[11px] whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                           {new Date(w.date).toLocaleDateString()}
                         </td>
-                        <td className="py-2 font-bold text-slate-800 dark:text-slate-200">
+                        <td className={`py-2 font-bold ${isLight ? 'text-slate-900' : 'text-slate-200'}`}>
                           {w.ingredientName}
                         </td>
-                        <td className="py-2 text-[11px] capitalize text-slate-400">
+                        <td className={`py-2 text-[11px] capitalize ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                           {w.reason.replace('_', ' ')}
                         </td>
-                        <td className="py-2 text-center font-mono font-bold text-rose-400">
+                        <td className={`py-2 text-center font-mono font-bold ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>
                           {w.quantity} {w.unit}
                         </td>
-                        <td className="py-2 text-right font-mono font-black text-rose-500">
+                        <td className={`py-2 text-right font-mono font-black ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>
                           S/ {w.costLost.toFixed(2)}
                         </td>
                       </tr>
@@ -1340,19 +1367,25 @@ export const ProductionWasteModule: React.FC = () => {
               isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
             }`}>
               <div>
-                <span className="text-[10px] font-mono uppercase text-orange-500 font-black tracking-wider">
+                <span className={`text-[10px] font-mono uppercase font-black tracking-wider ${isLight ? 'text-orange-700' : 'text-orange-400'}`}>
                   Detalle de Órden de Producción
                 </span>
-                <h2 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <h2 className={`text-xl font-black flex items-center gap-2 ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   <span>Órden de producción #{viewingOpDetail.orderNumber}</span>
-                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${
+                    isLight
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                  }`}>
                     Completada
                   </span>
                 </h2>
               </div>
               <button
                 onClick={() => setViewingOpDetail(null)}
-                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-all"
+                className={`p-2 rounded-xl transition-all ${
+                  isLight ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                }`}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1362,30 +1395,32 @@ export const ProductionWasteModule: React.FC = () => {
             <div className={`px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3 text-xs ${
               isLight ? 'bg-slate-100/60 border-slate-200' : 'bg-slate-950/40 border-slate-800'
             }`}>
-              <div className="flex items-center gap-4 text-slate-400">
+              <div className={`flex flex-wrap items-center gap-4 ${isLight ? 'text-slate-700' : 'text-slate-400'}`}>
                 <div>
-                  <span className="font-bold text-slate-300">Fecha:</span> {viewingOpDetail.preparedAt}
+                  <span className={`font-bold ${isLight ? 'text-slate-900' : 'text-slate-300'}`}>Fecha:</span> {viewingOpDetail.preparedAt}
                 </div>
                 <div>
-                  <span className="font-bold text-slate-300">Responsable:</span> {viewingOpDetail.responsibleName}
+                  <span className={`font-bold ${isLight ? 'text-slate-900' : 'text-slate-300'}`}>Responsable:</span> {viewingOpDetail.responsibleName}
                 </div>
                 <div>
-                  <span className="font-bold text-slate-300">Almacén:</span> {viewingOpDetail.warehouseName}
+                  <span className={`font-bold ${isLight ? 'text-slate-900' : 'text-slate-300'}`}>Almacén:</span> {viewingOpDetail.warehouseName}
                 </div>
                 <div>
-                  <span className="font-bold text-slate-300">Lote:</span> {viewingOpDetail.batchNumber}
+                  <span className={`font-bold ${isLight ? 'text-slate-900' : 'text-slate-300'}`}>Lote:</span> {viewingOpDetail.batchNumber}
                 </div>
               </div>
 
               {/* Pestañas: Insumos por receta vs Insumos por categoría */}
-              <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+              <div className={`flex items-center gap-1 p-1 rounded-xl border ${
+                isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-800'
+              }`}>
                 <button
                   type="button"
                   onClick={() => setOpDetailTab('byRecipe')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     opDetailTab === 'byRecipe'
                       ? 'bg-orange-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-white'
+                      : isLight ? 'text-slate-700 hover:text-slate-950' : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Insumos por receta
@@ -1396,7 +1431,7 @@ export const ProductionWasteModule: React.FC = () => {
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     opDetailTab === 'byCategory'
                       ? 'bg-orange-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-white'
+                      : isLight ? 'text-slate-700 hover:text-slate-950' : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Insumos por categoría
@@ -1414,13 +1449,13 @@ export const ProductionWasteModule: React.FC = () => {
                     <div key={idx} className={`p-4 rounded-2xl border ${
                       isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
                     }`}>
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/40">
+                      <div className={`flex items-center justify-between pb-2 mb-2 border-b ${isLight ? 'border-slate-200' : 'border-slate-800/40'}`}>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-orange-400 font-bold">{prodItem.recipeCode}</span>
-                          <span className="font-black text-sm text-slate-900 dark:text-white">{prodItem.recipeName}</span>
+                          <span className={`font-mono font-bold ${isLight ? 'text-orange-700' : 'text-orange-400'}`}>{prodItem.recipeCode}</span>
+                          <span className={`font-black text-sm ${isLight ? 'text-slate-900' : 'text-white'}`}>{prodItem.recipeName}</span>
                         </div>
-                        <div className="text-xs font-mono font-bold text-slate-400">
-                          Resultante: <span className="text-emerald-400 font-black">{prodItem.resultQuantity} {prodItem.unit}</span> (Estimado: {prodItem.estimatedQuantity} {prodItem.unit})
+                        <div className={`text-xs font-mono font-bold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                          Resultante: <span className={`font-black ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>{prodItem.resultQuantity} {prodItem.unit}</span> (Estimado: {prodItem.estimatedQuantity} {prodItem.unit})
                         </div>
                       </div>
 
@@ -1464,11 +1499,11 @@ export const ProductionWasteModule: React.FC = () => {
                     <div key={idx} className={`p-4 rounded-2xl border ${
                       isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
                     }`}>
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/40">
-                        <span className="font-bold uppercase tracking-wider text-xs text-orange-400">
+                      <div className={`flex items-center justify-between pb-2 mb-2 border-b ${isLight ? 'border-slate-200' : 'border-slate-800/40'}`}>
+                        <span className={`font-bold uppercase tracking-wider text-xs ${isLight ? 'text-orange-700' : 'text-orange-400'}`}>
                           {group.category}
                         </span>
-                        <span className="text-xs font-mono font-black text-emerald-400">
+                        <span className={`text-xs font-mono font-black ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           Subtotal: S/ {group.total.toFixed(2)}
                         </span>
                       </div>

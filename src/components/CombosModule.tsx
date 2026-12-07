@@ -7,9 +7,7 @@ import {
   CheckCircle2,
   XCircle,
   TrendingDown,
-  Layers,
-  ArrowRight,
-  Info
+  Layers
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Combo, ComboItem } from '../types';

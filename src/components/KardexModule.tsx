@@ -5,9 +5,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Package,
-  Calendar,
   Layers,
-  Building2,
   DollarSign
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -180,8 +178,6 @@ export const KardexModule: React.FC = () => {
     // Ordenar de más antiguo a más reciente para calcular saldos continuos
     moves.sort((a, b) => a.timestamp - b.timestamp);
 
-    // Si no hay movimientos históricos o hay stock inicial, inicializar con saldo
-    let currentBalance = selectedIng.stock;
     // Si la suma de entradas - salidas no iguala el stock actual, ajustar movimiento inicial
     const totalIn = moves.reduce((acc, m) => acc + m.quantityIn, 0);
     const totalOut = moves.reduce((acc, m) => acc + m.quantityOut, 0);
@@ -246,7 +242,6 @@ export const KardexModule: React.FC = () => {
 
   // Métricas acumuladas del insumo
   const totalEntries = filteredMovements.reduce((acc, m) => acc + m.quantityIn, 0);
-  const totalExits = filteredMovements.reduce((acc, m) => acc + m.quantityOut, 0);
   const totalValuation = selectedIng ? Number((selectedIng.stock * selectedIng.costPerUnit).toFixed(2)) : 0;
 
   // Filtrado del selector de insumos (Ordenado estrictamente A-Z)

@@ -1,12 +1,13 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { hashPin } from '../auth/authService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Base de datos SQLite única en disco (persistente y portable)
-const dbPath = path.resolve(__dirname, '../../data/erp_database.sqlite');
+export const dbPath = path.resolve(__dirname, '../../data/erp_database.sqlite');
 export const db = new Database(dbPath);
 
 // Habilitar claves foráneas y modo WAL para concurrencia en red local
@@ -159,6 +160,8 @@ export function initDatabase() {
       manual_disposables TEXT DEFAULT '[]',
       items TEXT DEFAULT '[]',
       sent_to_kitchen_at TEXT,
+      merged_parent_id TEXT,
+      merged_children TEXT DEFAULT '[]',
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -198,6 +201,33 @@ export function initDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    -- Usuarios del local y roles para bloqueo opcional con PIN
+    CREATE TABLE IF NOT EXISTS staff_users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      pin_hash TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Configuración de seguridad (require_auth = 0 por defecto en LAN)
+    CREATE TABLE IF NOT EXISTS security_config (
+      id TEXT PRIMARY KEY,
+      require_auth INTEGER NOT NULL DEFAULT 0,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Turnos de Caja y Arqueo Z
+    CREATE TABLE IF NOT EXISTS cash_shifts (
+      id TEXT PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'abierto',
+      opened_at TEXT NOT NULL,
+      closed_at TEXT,
+      data TEXT NOT NULL,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Migraciones seguras para columnas agregadas
@@ -207,8 +237,39 @@ export function initDatabase() {
     if (!hasIcon) {
       db.prepare("ALTER TABLE ingredients ADD COLUMN icon TEXT").run();
     }
+
+    const activeTablesInfo = db.prepare("PRAGMA table_info(active_tables)").all() as any[];
+    if (!activeTablesInfo.some(col => col.name === 'merged_parent_id')) {
+      db.prepare("ALTER TABLE active_tables ADD COLUMN merged_parent_id TEXT").run();
+    }
+    if (!activeTablesInfo.some(col => col.name === 'merged_children')) {
+      db.prepare("ALTER TABLE active_tables ADD COLUMN merged_children TEXT DEFAULT '[]'").run();
+    }
   } catch (err) {
-    console.error('Error verificando columna icon en ingredients:', err);
+    console.error('Error verificando migraciones de columnas:', err);
+  }
+
+  // Sembrar usuarios iniciales y configuración de seguridad si no existen
+  try {
+    const userCount = db.prepare('SELECT COUNT(*) as count FROM staff_users').get() as { count: number };
+    if (!userCount || userCount.count === 0) {
+      const insertUser = db.prepare(
+        'INSERT INTO staff_users (id, name, role, pin_hash, is_active) VALUES (?, ?, ?, ?, 1)'
+      );
+      const adminPin = (process.env.ADMIN_DEFAULT_PIN || '1234').trim();
+      insertUser.run('usr-admin', 'Administrador', 'admin', hashPin(adminPin));
+      insertUser.run('usr-caja', 'Caja Principal', 'caja', hashPin('2222'));
+      insertUser.run('usr-mozo', 'Mozo Salón', 'mozo', hashPin('3333'));
+      insertUser.run('usr-barra', 'Operario Barra KDS', 'barra', hashPin('4444'));
+    }
+
+    const secRow = db.prepare('SELECT id FROM security_config WHERE id = ?').get('current');
+    if (!secRow) {
+      const initialRequire = process.env.REQUIRE_AUTH === 'true' ? 1 : 0;
+      db.prepare('INSERT INTO security_config (id, require_auth) VALUES (?, ?)').run('current', initialRequire);
+    }
+  } catch (err) {
+    console.error('Error inicializando configuración de seguridad:', err);
   }
 }
 

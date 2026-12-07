@@ -1,30 +1,71 @@
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
-import { Navbar } from './components/Navbar';
+import { Navbar, canAccessTab } from './components/Navbar';
 import type { NavTabType } from './components/Navbar';
-import { PosModule } from './components/PosModule';
-import { KdsModule } from './components/KdsModule';
-import { RecipesModule } from './components/RecipesModule';
-import { IngredientsModule } from './components/IngredientsModule';
-import { DetailedPurchasesModule } from './components/DetailedPurchasesModule';
-import { PurchasesModule } from './components/PurchasesModule';
-import { ProductionWasteModule } from './components/ProductionWasteModule';
-import { SuppliersModule } from './components/SuppliersModule';
-import { KardexModule } from './components/KardexModule';
-import { CombosModule } from './components/CombosModule';
-import { SalesHistoryModule } from './components/SalesHistoryModule';
-import { PurchaseOrdersModule } from './components/PurchaseOrdersModule';
-import { ToppingsMasterModule } from './components/ToppingsMasterModule';
-import { SettingsModule } from './components/SettingsModule';
-import { ShoppingCart, Clock, Layers, Sparkles, Menu, Database, RefreshCw } from 'lucide-react';
+import { PinLockScreen } from './components/PinLockScreen';
+import { ShoppingCart, Clock, Layers, Receipt, Database, RefreshCw, AlertTriangle, X } from 'lucide-react';
+
+const PosModule = lazy(() => import('./components/PosModule').then(m => ({ default: m.PosModule })));
+const KdsModule = lazy(() => import('./components/KdsModule').then(m => ({ default: m.KdsModule })));
+const RecipesModule = lazy(() => import('./components/RecipesModule').then(m => ({ default: m.RecipesModule })));
+const IngredientsModule = lazy(() => import('./components/IngredientsModule').then(m => ({ default: m.IngredientsModule })));
+const DetailedPurchasesModule = lazy(() =>
+  import('./components/DetailedPurchasesModule').then(m => ({ default: m.DetailedPurchasesModule }))
+);
+const PurchasesModule = lazy(() => import('./components/PurchasesModule').then(m => ({ default: m.PurchasesModule })));
+const ProductionWasteModule = lazy(() =>
+  import('./components/ProductionWasteModule').then(m => ({ default: m.ProductionWasteModule }))
+);
+const SuppliersModule = lazy(() => import('./components/SuppliersModule').then(m => ({ default: m.SuppliersModule })));
+const KardexModule = lazy(() => import('./components/KardexModule').then(m => ({ default: m.KardexModule })));
+const CombosModule = lazy(() => import('./components/CombosModule').then(m => ({ default: m.CombosModule })));
+const SalesHistoryModule = lazy(() =>
+  import('./components/SalesHistoryModule').then(m => ({ default: m.SalesHistoryModule }))
+);
+const PurchaseOrdersModule = lazy(() =>
+  import('./components/PurchaseOrdersModule').then(m => ({ default: m.PurchaseOrdersModule }))
+);
+const ToppingsMasterModule = lazy(() =>
+  import('./components/ToppingsMasterModule').then(m => ({ default: m.ToppingsMasterModule }))
+);
+const SettingsModule = lazy(() => import('./components/SettingsModule').then(m => ({ default: m.SettingsModule })));
 
 function AppContent() {
   const [activeTab, setActiveTab] = useState<NavTabType>('pos');
-  const { themeMode, isInitialLoading, syncError, retrySync } = useApp();
+  const {
+    themeMode,
+    isInitialLoading,
+    syncError,
+    saveError,
+    dismissSaveError,
+    retrySync,
+    authChecking,
+    authRequirePin,
+    currentUser,
+    loginWithPin,
+    companyConfig
+  } = useApp();
   const isLight = themeMode !== 'dark';
 
+  useEffect(() => {
+    if (currentUser && !canAccessTab(currentUser.role, activeTab)) {
+      setActiveTab(currentUser.role === 'barra' ? 'kds' : 'pos');
+    }
+  }, [currentUser, activeTab]);
+
+  // Pantalla de bloqueo por PIN si está habilitada la autenticación
+  if (!authChecking && authRequirePin && !currentUser) {
+    return (
+      <PinLockScreen
+        tradeName={companyConfig?.tradeName}
+        themeMode={themeMode}
+        onLogin={loginWithPin}
+      />
+    );
+  }
+
   // Pantalla de arranque y conexión con SQLite
-  if (isInitialLoading) {
+  if (authChecking || isInitialLoading) {
     return (
       <div className={`h-screen w-screen flex flex-col items-center justify-center p-6 select-none ${
         isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100'
@@ -59,72 +100,129 @@ function AppContent() {
     );
   }
 
+  const lazyFallback = (
+    <div className={`flex-1 flex items-center justify-center p-6 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+      <div className="flex items-center gap-2 text-xs font-bold">
+        <RefreshCw className="w-4 h-4 animate-spin text-orange-500" />
+        <span>Cargando módulo...</span>
+      </div>
+    </div>
+  );
+
   return (
     <div className={`h-screen max-h-screen flex flex-col font-sans select-none antialiased transition-colors overflow-hidden ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Barra superior de navegación y métricas */}
       <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      {/* Contenedor dinámico según el módulo seleccionado */}
-      <main className="flex-1 flex flex-col overflow-hidden min-h-0">
-        {activeTab === 'pos' && <PosModule />}
-        {activeTab === 'kds' && <KdsModule />}
-        {activeTab === 'recipes' && <RecipesModule />}
-        {activeTab === 'toppings-master' && <ToppingsMasterModule />}
-        {activeTab === 'combos' && <CombosModule />}
-        {activeTab === 'sales-history' && <SalesHistoryModule />}
-        {activeTab === 'ingredients' && <IngredientsModule onNavigateKardex={() => setActiveTab('kardex')} />}
-        {activeTab === 'kardex' && <KardexModule />}
-        {activeTab === 'purchase-orders' && <PurchaseOrdersModule />}
-        {activeTab === 'purchases-erp' && <DetailedPurchasesModule />}
-        {activeTab === 'purchases-mobile' && <PurchasesModule />}
-        {activeTab === 'production' && <ProductionWasteModule />}
-        {activeTab === 'suppliers' && <SuppliersModule />}
-        {activeTab === 'settings' && <SettingsModule />}
+      {saveError && (
+        <div
+          role="alert"
+          className={`px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-bold ${
+            isLight
+              ? 'bg-rose-50 border-rose-300 text-rose-900'
+              : 'bg-rose-950/80 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+            <span>{saveError}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                dismissSaveError();
+                retrySync();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black cursor-pointer"
+            >
+              Resincronizar
+            </button>
+            <button
+              type="button"
+              onClick={dismissSaveError}
+              aria-label="Cerrar alerta de guardado"
+              className={`p-1 rounded-lg ${
+                isLight ? 'hover:bg-rose-200 text-rose-700' : 'hover:bg-rose-900 text-rose-300'
+              }`}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Contenedor dinámico con carga diferida por módulo */}
+      <main className="flex-1 flex flex-col overflow-hidden min-h-0 pb-14 sm:pb-0">
+        <Suspense fallback={lazyFallback}>
+          {activeTab === 'pos' && <PosModule />}
+          {activeTab === 'kds' && <KdsModule />}
+          {activeTab === 'recipes' && <RecipesModule />}
+          {activeTab === 'toppings-master' && <ToppingsMasterModule />}
+          {activeTab === 'combos' && <CombosModule />}
+          {activeTab === 'sales-history' && <SalesHistoryModule />}
+          {activeTab === 'ingredients' && <IngredientsModule onNavigateKardex={() => setActiveTab('kardex')} />}
+          {activeTab === 'kardex' && <KardexModule />}
+          {activeTab === 'purchase-orders' && <PurchaseOrdersModule />}
+          {activeTab === 'purchases-erp' && <DetailedPurchasesModule />}
+          {activeTab === 'purchases-mobile' && <PurchasesModule />}
+          {activeTab === 'production' && <ProductionWasteModule />}
+          {activeTab === 'suppliers' && <SuppliersModule />}
+          {activeTab === 'settings' && <SettingsModule />}
+        </Suspense>
       </main>
 
-      {/* Barra de navegación inferior fija para móviles (Mozo / Cocina rápido) */}
+      {/* Barra de navegación inferior fija para móviles (filtrada por rol) */}
       <nav className={`sm:hidden fixed bottom-0 left-0 right-0 h-14 border-t flex items-center justify-around z-30 px-2 ${
         isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-slate-900 border-slate-800 text-slate-300'
       }`}>
-        <button
-          onClick={() => setActiveTab('pos')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${
-            activeTab === 'pos' ? 'text-orange-500 font-bold' : 'text-slate-400'
-          }`}
-        >
-          <ShoppingCart className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">POS</span>
-        </button>
+        {canAccessTab(currentUser?.role, 'pos') && (
+          <button
+            onClick={() => setActiveTab('pos')}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${
+              activeTab === 'pos' ? 'text-orange-500 font-bold' : 'text-slate-400'
+            }`}
+          >
+            <ShoppingCart className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">POS</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab('kds')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${
-            activeTab === 'kds' ? 'text-orange-500 font-bold' : 'text-slate-400'
-          }`}
-        >
-          <Clock className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">KDS Barra</span>
-        </button>
+        {canAccessTab(currentUser?.role, 'kds') && (
+          <button
+            onClick={() => setActiveTab('kds')}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${
+              activeTab === 'kds' ? 'text-orange-500 font-bold' : 'text-slate-400'
+            }`}
+          >
+            <Clock className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">KDS Barra</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab('combos')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${
-            activeTab === 'combos' ? 'text-orange-500 font-bold' : 'text-slate-400'
-          }`}
-        >
-          <Sparkles className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">Combos</span>
-        </button>
+        {canAccessTab(currentUser?.role, 'sales-history') && (
+          <button
+            onClick={() => setActiveTab('sales-history')}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${
+              activeTab === 'sales-history' ? 'text-orange-500 font-bold' : 'text-slate-400'
+            }`}
+          >
+            <Receipt className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">Ventas/Caja</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab('production')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${
-            activeTab === 'production' ? 'text-orange-500 font-bold' : 'text-slate-400'
-          }`}
-        >
-          <Layers className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">Producción</span>
-        </button>
+        {canAccessTab(currentUser?.role, 'production') && (
+          <button
+            onClick={() => setActiveTab('production')}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${
+              activeTab === 'production' ? 'text-orange-500 font-bold' : 'text-slate-400'
+            }`}
+          >
+            <Layers className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">Producción</span>
+          </button>
+        )}
       </nav>
     </div>
   );
@@ -139,4 +237,3 @@ function App() {
 }
 
 export default App;
-

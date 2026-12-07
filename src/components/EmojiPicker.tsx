@@ -226,3 +226,4 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
     </div>
   );
 };
+

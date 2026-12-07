@@ -6,7 +6,7 @@ import { useApp } from '../context/AppContext';
 import type { DetailedPurchaseInvoice, DetailedPurchaseItem } from '../types';
 
 export const DetailedPurchasesModule: React.FC = () => {
-  const { detailedInvoices, addDetailedInvoice, ingredients, suppliers, themeMode } = useApp();
+  const { detailedInvoices, addDetailedInvoice, ingredients, suppliers, companyConfig, themeMode } = useApp();
   const isLight = themeMode !== 'dark';
 
   const [viewMode, setViewMode] = useState<'list' | 'create'>('list');
@@ -21,7 +21,7 @@ export const DetailedPurchasesModule: React.FC = () => {
   const [series, setSeries] = useState<string>('');
   const [invoiceNumber, setInvoiceNumber] = useState<string>('');
   const [paymentType, setPaymentType] = useState<'Contado' | 'Al crédito (1 cuotas pend.)'>('Contado');
-  const [notes, setNotes] = useState<string>('');
+  const [notes] = useState<string>('');
 
   const [gridItems, setGridItems] = useState<DetailedPurchaseItem[]>([]);
 
@@ -134,7 +134,7 @@ export const DetailedPurchasesModule: React.FC = () => {
       documentType: docType,
       series: series.toUpperCase(),
       number: invoiceNumber,
-      local: 'Sabor & Fruta - Carabayllo',
+      local: companyConfig?.tradeName || 'Local Principal',
       supplier: supplier.toUpperCase(),
       paymentType,
       currency: 'PEN',
@@ -210,7 +210,7 @@ export const DetailedPurchasesModule: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-3 py-1.5 rounded-full font-bold flex items-center gap-1.5">
-                <Building className="w-3.5 h-3.5" /> Local: Sabor & Fruta - Carabayllo
+                <Building className="w-3.5 h-3.5" /> Local: {companyConfig?.tradeName || 'Local Principal'}
               </span>
 
               <div className={'flex items-center gap-2 px-3 py-1 rounded-2xl border ' + (isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-800')}>

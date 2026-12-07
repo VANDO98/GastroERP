@@ -12,12 +12,8 @@ import {
   BarChart2,
   TrendingUp,
   PieChart,
-  X,
-  FileSpreadsheet,
-  Settings,
   Trash2,
-  Sparkles,
-  Layers
+  Sparkles
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Ingredient, MeasurementUnit, ItemType, IngredientCategory } from '../types';
@@ -137,7 +133,7 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
   const [newCategory, setNewCategory] = useState<string>('helados');
   const [newUnit, setNewUnit] = useState<MeasurementUnit>('kg');
   const [newStock, setNewStock] = useState<string>('10.0');
-  const [newMinStock, setNewMinStock] = useState<string>('2.0');
+  const [newMinStock] = useState<string>('2.0');
   const [newCost, setNewCost] = useState<string>('5.00');
   const [newIsTaxAffected, setNewIsTaxAffected] = useState<boolean>(false);
 

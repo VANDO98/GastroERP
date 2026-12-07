@@ -685,12 +685,13 @@ export function turned(
   m: Palette,
   shade: ShadeFn = tone,
   w = 2.2,
-  n = 36
+  n = 36,
+  allowConcave = false
 ): string {
   const rings = prof.map(([r, z]) =>
     on(PZ(z), ellUV(cx, cy, Math.max(r, 0.02), Math.max(r, 0.02), n))
   );
-  const waist = concaveProf(prof);
+  const waist = allowConcave && concaveProf(prof);
   const tips = (i: number) =>
     prof[i][0] - prof[i + 1][0] > Math.SQRT2 * (prof[i + 1][1] - prof[i][1]);
   let s = '';
@@ -806,6 +807,15 @@ export const onTop = (x0: number, y0: number, z: number): SurfaceMap => (u, v) =
 ];
 export const mapUV = (map: SurfaceMap, uv: Vec2[]): Vec3[] => uv.map(([u, v]) => map(u, v));
 
+function escapeXml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function uiText(
   map: SurfaceMap,
   u: number,
@@ -819,7 +829,7 @@ export function uiText(
   const o = P(...map(u, v));
   const a = sub(map(1, 0), map(0, 0));
   const b = sub(map(0, 1), map(0, 0));
-  return `<text transform="${txM(o, Dv(a[0], a[1], a[2]), Dv(-b[0], -b[1], -b[2]))}" font-size="${size}" fill="${col}" text-anchor="${anchor}" font-family="ui-monospace,Menlo,monospace" font-weight="${weight}" letter-spacing=".02em">${str}</text>`;
+  return `<text transform="${txM(o, Dv(a[0], a[1], a[2]), Dv(-b[0], -b[1], -b[2]))}" font-size="${size}" fill="${col}" text-anchor="${anchor}" font-family="ui-monospace,Menlo,monospace" font-weight="${weight}" letter-spacing=".02em">${escapeXml(str)}</text>`;
 }
 
 export const uiRect = (
@@ -902,7 +912,8 @@ export const uiPawn = (
   y: number,
   z: number,
   k: number,
-  m: Palette
+  m: Palette,
+  n = 16
 ): string =>
   turned(
     x,
@@ -916,7 +927,8 @@ export const uiPawn = (
     ],
     m,
     upright,
-    1.8
+    1.8,
+    n
   ) + ball([x, y, z + 16.4 * k], 4.3 * k, m, 1.3);
 
 export function uiRingArc(ring: Vec3[], w = 1, to: Vec3[] | null = null): string {
@@ -984,21 +996,28 @@ export function tag(
   dy: number,
   text: string,
   onFlag = false,
-  accent = '#f4b829'
+  accent = '#f4b829',
+  fontScale = 1
 ): string {
-  const k = INK_K;
   const [X, Y] = P(p3[0], p3[1], p3[2]);
-  const fs = 8.4 * k;
-  const w = text.length * fs * 0.62 + fs * 1.4;
-  const h = fs * 1.85;
-  const cx = X + dx * k;
-  const cy = Y + dy * k;
+  const fs = 11.5 * fontScale;
+  const w = text.length * fs * 0.62 + fs * 1.3;
+  const h = fs * 1.75;
+  const cx = X + dx;
+  const cy = Y + dy;
+  const lum =
+    accent.startsWith('#') && accent.length >= 7
+      ? 0.3 * parseInt(accent.substring(1, 3), 16) +
+        0.59 * parseInt(accent.substring(3, 5), 16) +
+        0.11 * parseInt(accent.substring(5, 7), 16)
+      : 200;
+  const txtCol = onFlag ? (lum > 145 ? INK : '#fffdf6') : INK;
   return (
     `<g class="tag${onFlag ? ' on' : ''}">` +
-    `<path d="M${f(X)} ${f(Y)}L${f(cx)} ${f(cy)}" fill="none" stroke="${INK}" stroke-width="${f(1 * k)}"/>` +
-    `<circle cx="${f(X)}" cy="${f(Y)}" r="${f(1.4 * k)}" fill="${INK}"/>` +
-    `<rect x="${f(cx - w / 2)}" y="${f(cy - h / 2)}" width="${f(w)}" height="${f(h)}" rx="${f(h / 2)}" fill="${onFlag ? accent : '#fff4d6'}" stroke="${INK}" stroke-width="${f(1.2 * k)}"/>` +
-    `<text x="${f(cx)}" y="${f(cy + fs * 0.36)}" font-size="${f(fs)}" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="800" letter-spacing=".04em" fill="${INK}">${text}</text></g>`
+    `<path d="M${f(X)} ${f(Y)}L${f(cx)} ${f(cy)}" fill="none" stroke="${INK}" stroke-width="1.2"/>` +
+    `<circle cx="${f(X)}" cy="${f(Y)}" r="2.2" fill="${INK}"/>` +
+    `<rect x="${f(cx - w / 2)}" y="${f(cy - h / 2)}" width="${f(w)}" height="${f(h)}" rx="${f(h / 2)}" fill="${onFlag ? accent : '#fff4d6'}" stroke="${INK}" stroke-width="1.4"/>` +
+    `<text x="${f(cx)}" y="${f(cy + fs * 0.36)}" font-size="${f(fs)}" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="800" letter-spacing=".04em" fill="${txtCol}">${escapeXml(text)}</text></g>`
   );
 }
 

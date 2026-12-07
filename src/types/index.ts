@@ -58,8 +58,9 @@ export interface QuickModifier {
   id: string;
   label: string;
   priceDelta: number;
+  actionType?: 'add' | 'exclude'; // 'add' suma porción al inventario; 'exclude' anula consumo del insumo del BOM
   toppingMasterId?: string; // Vinculado al maestro de toppings
-  ingredientId?: string;     // Insumo o subreceta de inventario a descontar
+  ingredientId?: string;     // Insumo o subreceta de inventario a descontar (o excluir)
   quantity?: number;         // Porción que descuenta
   unit?: MeasurementUnit;
   inventoryImpact?: ModifierInventoryImpact[];
@@ -106,6 +107,7 @@ export interface Product {
   name: string;
   shortName: string;
   description?: string;
+  prepNote?: string; // Instrucción corta de preparación para barra (KDS)
   price: number;
   targetCost: number;
   category?: string;
@@ -152,6 +154,7 @@ export interface OrderItemModifier {
   id: string;
   label: string;
   priceDelta: number;
+  actionType?: 'add' | 'exclude';
   toppingMasterId?: string;
   ingredientId?: string;
   quantity?: number;
@@ -215,6 +218,7 @@ export interface Combo {
   name: string;
   shortName: string;
   description?: string;
+  prepNote?: string; // Instrucción corta de preparación para barra (KDS)
   price: number;
   items: ComboItem[];
   isActive: boolean;
@@ -242,6 +246,8 @@ export interface TableOrder {
   manualDisposables: ManualDisposable[]; // Descartables libres añadidos manualmente (táper sobras, bolsa)
   sentToKitchenAt?: string;
   total: number;
+  mergedParentId?: string; // Si está anexada a otra mesa principal
+  mergedChildren?: string[]; // IDs de mesas anexadas cuando esta es la principal
 }
 
 export interface Order {
@@ -256,13 +262,49 @@ export interface Order {
   tax: number;
   total: number;
   totalFoodCost: number;
-  paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta';
+  paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto';
+  paymentBreakdown?: {
+    efectivo?: number;
+    yape_plin?: number;
+    tarjeta?: number;
+  };
+  cashReceived?: number;
+  cashChange?: number;
+  discountAmount?: number;
+  discountReason?: string;
+  cashShiftId?: string;
   customerName?: string;
   orderType: 'para_mesa' | 'para_llevar';
   status: 'completado' | 'anulado';
   // Seguimiento de descartables para control de márgenes
   disposablesCostReal?: number;  // Costo real de los descartables descontados del inventario
   disposablesCharged?: number;   // Lo que efectivamente se cobró al cliente
+}
+
+export interface CashMovement {
+  id: string;
+  type: 'egreso' | 'ingreso';
+  amount: number;
+  reason: string;
+  createdAt: string;
+  createdBy?: string;
+}
+
+export interface CashShift {
+  id: string;
+  openedAt: string;
+  closedAt?: string;
+  openedBy: string;
+  closedBy?: string;
+  openingCash: number;
+  movements: CashMovement[];
+  expectedCash?: number;
+  expectedYapePlin?: number;
+  expectedTarjeta?: number;
+  countedCash?: number;
+  difference?: number;
+  notes?: string;
+  status: 'abierto' | 'cerrado';
 }
 
 // Factura / Boleta en Base de Datos Unificada
@@ -292,7 +334,7 @@ export interface DetailedPurchaseInvoice {
   documentType: 'Factura' | 'Boleta';
   series: string;
   number: string;
-  local: string; // "Sabor & Fruta - Carabayllo"
+  local: string; // ej. "Local Principal"
   supplier: string;
   paymentType: 'Contado' | 'Al crédito (1 cuotas pend.)' | 'Al crédito (2 cuotas)';
   currency: 'PEN';
@@ -376,12 +418,12 @@ export interface Supplier {
 
 // Datos de la Empresa (para membrete de OC y comprobantes)
 export interface CompanyConfig {
-  businessName: string; // "Sabor & Fruta S.A.C."
-  tradeName: string;    // "Fuente de Soda Sabor & Fruta"
-  ruc: string;          // "20608945123"
-  address: string;      // "Av. Universitaria 4520, Carabayllo, Lima"
-  phone: string;        // "+51 987 654 321"
-  email: string;        // "compras@saborfruta.pe"
+  businessName: string; // ej. "Mi Restaurante S.A.C."
+  tradeName: string;    // ej. "Fuente de Soda Principal"
+  ruc: string;          // ej. "20000000000"
+  address: string;      // ej. "Av. Principal 123"
+  phone: string;        // ej. "+51 900 000 000"
+  email: string;        // ej. "contacto@ejemplo.com"
   website?: string;
   currency: string;     // "PEN"
   notes?: string;
@@ -422,16 +464,17 @@ export interface PurchaseOrder {
   createdAt: string;
 }
 
-// Catálogo Maestro de Toppings con descuento de inventario
+// Catálogo Maestro de Toppings con descuento de inventario o exclusiones dinámicas
 export interface ToppingMaster {
   id: string;
-  name: string; // Ej. "Mango en Cubitos (10g)", "Chantilly Casero (40g)"
+  name: string; // Ej. "Mango en Cubitos (10g)", "Sin Azúcar"
   category?: string;
+  actionType?: 'add' | 'exclude'; // Por defecto 'add'; 'exclude' anula el insumo del BOM
   linkedItemType: 'insumo' | 'subreceta';
   ingredientId: string; // ID del insumo o subreceta en almacén por defecto
-  portionQuantity: number; // Cantidad a descontar en stock (ej. 0.010 para 10g o 0.070 para 70ml)
+  portionQuantity: number; // Cantidad a descontar en stock (0 si es exclusión)
   portionUnit: MeasurementUnit; // kg, L, und
-  defaultPriceDelta: number; // Recargo en soles (ej. 1.50)
+  defaultPriceDelta: number; // Recargo en soles (ej. 1.50; 0 en exclusión)
   isActive: boolean;
   hasVariants?: boolean;
   variantCategory?: string; // ej. 'lacteos', 'helados'

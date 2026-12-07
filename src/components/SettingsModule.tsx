@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   Building2,
-  Users,
   CheckCircle2,
   Plus,
   Trash2,
@@ -12,21 +11,31 @@ import {
   Mail,
   MapPin,
   CreditCard,
-  Layers,
   Settings,
-  Coffee,
-  SunMedium,
   UtensilsCrossed,
   FolderPlus,
   Palette,
   Sun,
-  Moon
+  Moon,
+  ShieldCheck,
+  Database,
+  Lock,
+  KeyRound,
+  AlertCircle
 } from 'lucide-react';
+import {
+  fetchAuthUsers,
+  saveAuthUserApi,
+  deleteAuthUserApi,
+  createSqliteBackupApi,
+  listSqliteBackupsApi
+} from '../services/apiService';
 import {
   useApp,
   BRAND_PALETTES,
   type BrandColorKey,
-  type ThemeMode
+  type ThemeMode,
+  type StaffRole
 } from '../context/AppContext';
 import type { CompanyConfig, TableConfig, MenuLine, Category } from '../types';
 import { ColorFigure } from './ui/ColorFigure';
@@ -47,11 +56,139 @@ export const SettingsModule: React.FC = () => {
     setThemeMode,
     brandColor,
     setBrandColor,
-    brandHex
+    brandHex,
+    authRequirePin,
+    setRequireAuthConfig
   } = useApp();
 
   const isLight = themeMode !== 'dark';
-  const [activeTab, setActiveTab] = useState<'company' | 'tables' | 'lines' | 'appearance'>('company');
+  const [activeTab, setActiveTab] = useState<'company' | 'tables' | 'lines' | 'appearance' | 'security'>('company');
+
+  // Estado de Seguridad & Respaldos
+  const [staffUsers, setStaffUsers] = useState<Array<{ id: string; name: string; role: StaffRole; isActive: boolean }>>([]);
+  const [backupsList, setBackupsList] = useState<Array<{ fileName: string; sizeBytes: number; createdAt: string }>>([]);
+  const [secMessage, setSecMessage] = useState<string | null>(null);
+  const [secError, setSecError] = useState<string | null>(null);
+  const [secBusy, setSecBusy] = useState<boolean>(false);
+  const [newUserName, setNewUserName] = useState<string>('');
+  const [newUserRole, setNewUserRole] = useState<StaffRole>('mozo');
+  const [newUserPin, setNewUserPin] = useState<string>('');
+  const [editingPinUserId, setEditingPinUserId] = useState<string | null>(null);
+  const [editingPinValue, setEditingPinValue] = useState<string>('');
+
+  const loadSecurityData = useCallback(async () => {
+    setSecError(null);
+    try {
+      const [uList, bList] = await Promise.all([fetchAuthUsers(), listSqliteBackupsApi()]);
+      setStaffUsers(uList);
+      setBackupsList(bList);
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo cargar la configuración de seguridad (requiere rol Admin si PIN está activo).');
+    }
+  }, []);
+
+  const handleToggleRequirePin = async () => {
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      const nextState = !authRequirePin;
+      await setRequireAuthConfig(nextState);
+      setSecMessage(
+        nextState
+          ? 'Bloqueo con PIN ACTIVADO. Las nuevas sesiones y dispositivos exigirán PIN.'
+          : 'Bloqueo con PIN DESACTIVADO para operación libre en LAN.'
+      );
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo cambiar el estado de autenticación.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUserName.trim() || !/^\d{4,8}$/.test(newUserPin.trim())) {
+      setSecError('Ingresa un nombre válido y un PIN numérico de 4 a 8 dígitos.');
+      return;
+    }
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      await saveAuthUserApi({
+        name: newUserName.trim(),
+        role: newUserRole,
+        pin: newUserPin.trim(),
+        isActive: true
+      });
+      setNewUserName('');
+      setNewUserPin('');
+      setSecMessage('Usuario creado correctamente en SQLite.');
+      await loadSecurityData();
+    } catch (err: any) {
+      setSecError(err?.message || 'Error al crear usuario.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleUpdateUserPin = async (user: { id: string; name: string; role: StaffRole; isActive: boolean }) => {
+    if (!/^\d{4,8}$/.test(editingPinValue.trim())) {
+      setSecError('El nuevo PIN debe tener entre 4 y 8 dígitos.');
+      return;
+    }
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      await saveAuthUserApi({
+        id: user.id,
+        name: user.name,
+        role: user.role,
+        pin: editingPinValue.trim(),
+        isActive: user.isActive
+      });
+      setEditingPinUserId(null);
+      setEditingPinValue('');
+      setSecMessage(`PIN actualizado para ${user.name}.`);
+      await loadSecurityData();
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo actualizar el PIN.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleDeleteUser = async (id: string, name: string) => {
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      await deleteAuthUserApi(id);
+      setSecMessage(`Usuario ${name} eliminado.`);
+      await loadSecurityData();
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo eliminar el usuario.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleCreateBackup = async () => {
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      const res = await createSqliteBackupApi();
+      setSecMessage(`Respaldo creado: ${res.fileName} (${(res.sizeBytes / 1024).toFixed(1)} KB)`);
+      await loadSecurityData();
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo crear el respaldo SQLite.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
 
   // Estado local para formulario de datos de empresa
   const [companyForm, setCompanyForm] = useState<CompanyConfig>({ ...companyConfig });
@@ -327,6 +464,23 @@ export const SettingsModule: React.FC = () => {
             <Palette className="w-4 h-4" />
             <span>Apariencia & Tema</span>
           </button>
+
+          <button
+            onClick={() => {
+              setActiveTab('security');
+              void loadSecurityData();
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              activeTab === 'security'
+                ? 'bg-amber-500 text-slate-950 shadow-md font-black'
+                : isLight
+                ? 'text-slate-700 hover:text-slate-900'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Seguridad & Respaldos</span>
+          </button>
         </div>
       </div>
 
@@ -514,7 +668,7 @@ export const SettingsModule: React.FC = () => {
               <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                 <div className="flex items-center gap-2">
                   <MapPin className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                  <span className="line-clamp-1">{companyForm.address || 'Av. Universitaria, Carabayllo'}</span>
+                  <span className="line-clamp-1">{companyForm.address || 'Dirección del local'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Phone className="w-3.5 h-3.5 shrink-0 text-slate-400" />
@@ -672,11 +826,15 @@ export const SettingsModule: React.FC = () => {
                         <div>
                           <h4 className="font-black text-base flex items-center gap-2">
                             <span>{line.name}</span>
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
+                            <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                              isLight
+                                ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                : 'bg-slate-800 text-slate-300 border-slate-700'
+                            }`}>
                               {line.id}
                             </span>
                           </h4>
-                          <span className="text-[11px] text-slate-400 font-semibold">
+                          <span className={`text-[11px] font-semibold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                             {line.categories.length} categoría(s) • {totalProducts} producto(s)
                           </span>
                         </div>
@@ -702,11 +860,13 @@ export const SettingsModule: React.FC = () => {
 
                     {/* Categorías dentro de la línea */}
                     <div className="pt-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-400 px-1">
+                      <div className={`flex items-center justify-between text-xs font-bold px-1 ${isLight ? 'text-slate-700' : 'text-slate-400'}`}>
                         <span>Categorías asignadas:</span>
                         <button
                           onClick={() => handleOpenAddCategory(line.id)}
-                          className="text-[11px] text-amber-500 hover:text-amber-400 flex items-center gap-1 font-extrabold"
+                          className={`text-[11px] flex items-center gap-1 font-extrabold ${
+                            isLight ? 'text-amber-700 hover:text-amber-900' : 'text-amber-500 hover:text-amber-400'
+                          }`}
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>+ Categoría</span>
@@ -898,11 +1058,262 @@ export const SettingsModule: React.FC = () => {
                 figureId="foodCostCup"
                 brandHex={brandHex}
                 hand={true}
+                fitKey="preview-foodcup"
                 className="w-full max-w-[280px] aspect-[4/3]"
               />
               <p className="text-xs text-slate-500 max-w-xs">
                 Así lucen los widgets 3D interactivos de Recetas, KDS Barra y Salón de Mesas con la paleta seleccionada.
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= PESTAÑA 5: SEGURIDAD & RESPALDOS SQLITE ================= */}
+      {activeTab === 'security' && (
+        <div className="space-y-5 max-w-6xl">
+          {(secMessage || secError) && (
+            <div
+              className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+                secError
+                  ? isLight
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                  : isLight
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+              }`}
+            >
+              {secError ? <AlertCircle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+              <span>{secError || secMessage}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Bloque A: Bloqueo con PIN + Usuarios */}
+            <div className={`lg:col-span-7 rounded-3xl border p-5 space-y-5 shadow-sm ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
+              <div className={`flex flex-wrap items-center justify-between gap-3 pb-4 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                <div>
+                  <h3 className="font-black text-base flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-orange-500" />
+                    <span>Control de Acceso por PIN & Roles</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Activa el PIN obligatorio antes de publicar el ERP en internet o fuera de tu Wi-Fi privado.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={secBusy}
+                  onClick={() => void handleToggleRequirePin()}
+                  className={`px-4 py-2 rounded-xl font-black text-xs border transition-all cursor-pointer disabled:opacity-50 ${
+                    authRequirePin
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                      : isLight
+                      ? 'bg-slate-100 hover:bg-amber-50 text-slate-800 border-slate-300 hover:border-amber-400'
+                      : 'bg-slate-800 hover:bg-amber-500/20 text-slate-200 border-slate-700'
+                  }`}
+                >
+                  {authRequirePin ? '🔒 PIN Obligatorio: ACTIVO' : '🔓 PIN Obligatorio: DESACTIVADO'}
+                </button>
+              </div>
+
+              {/* Listado de usuarios */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-500">
+                  Personal Registrado ({staffUsers.length})
+                </h4>
+                <div className="space-y-2">
+                  {staffUsers.map(u => (
+                    <div
+                      key={u.id}
+                      className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
+                        isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <KeyRound className="w-4 h-4 text-amber-500 shrink-0" />
+                        <div>
+                          <div className="text-xs font-black">{u.name}</div>
+                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
+                            {u.role}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {editingPinUserId === u.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="password"
+                              inputMode="numeric"
+                              maxLength={8}
+                              placeholder="Nuevo PIN"
+                              value={editingPinValue}
+                              onChange={e => setEditingPinValue(e.target.value.replace(/\D/g, ''))}
+                              className={`w-28 px-2.5 py-1 rounded-lg border text-xs font-mono ${
+                                isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-700 text-white'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              disabled={secBusy}
+                              onClick={() => void handleUpdateUserPin(u)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                            >
+                              Guardar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPinUserId(null);
+                                setEditingPinValue('');
+                              }}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-bold ${
+                                isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPinUserId(u.id);
+                                setEditingPinValue('');
+                              }}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                                isLight ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700' : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                              }`}
+                            >
+                              Cambiar PIN
+                            </button>
+                            <button
+                              type="button"
+                              disabled={secBusy}
+                              onClick={() => void handleDeleteUser(u.id, u.name)}
+                              className={`p-1.5 rounded-lg border text-rose-500 cursor-pointer ${
+                                isLight ? 'bg-white hover:bg-rose-50 border-slate-300' : 'bg-slate-900 hover:bg-rose-950/50 border-slate-700'
+                              }`}
+                              title="Eliminar usuario"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Crear nuevo usuario */}
+              <form onSubmit={e => void handleCreateUser(e)} className={`pt-4 border-t space-y-3 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-500">
+                  Agregar Nuevo Usuario
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nombre (ej. Turno Tarde)"
+                    value={newUserName}
+                    onChange={e => setNewUserName(e.target.value)}
+                    className={`sm:col-span-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  />
+                  <select
+                    value={newUserRole}
+                    onChange={e => setNewUserRole(e.target.value as StaffRole)}
+                    className={`px-2.5 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  >
+                    <option value="mozo">Mozo</option>
+                    <option value="barra">Barra KDS</option>
+                    <option value="caja">Caja</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    required
+                    maxLength={8}
+                    placeholder="PIN (4-8)"
+                    value={newUserPin}
+                    onChange={e => setNewUserPin(e.target.value.replace(/\D/g, ''))}
+                    className={`px-3 py-2 rounded-xl border text-xs font-mono ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={secBusy}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow cursor-pointer disabled:opacity-50"
+                >
+                  + Crear Usuario
+                </button>
+              </form>
+            </div>
+
+            {/* Bloque B: Respaldos SQLite */}
+            <div className={`lg:col-span-5 rounded-3xl border p-5 space-y-4 shadow-sm ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
+              <div className={`pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                <h3 className="font-black text-base flex items-center gap-2">
+                  <Database className="w-4 h-4 text-emerald-500" />
+                  <span>Respaldos de Base de Datos SQLite</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Copia atómica en caliente hacia <code className="font-mono">data/backups/</code> sin detener el POS ni el KDS.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={secBusy}
+                onClick={() => void handleCreateBackup()}
+                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <Database className="w-4 h-4" />
+                <span>{secBusy ? 'Procesando...' : 'Crear Respaldo SQLite Ahora'}</span>
+              </button>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-500">
+                  Respaldos Recientes ({backupsList.length})
+                </h4>
+                {backupsList.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">
+                    Aún no hay respaldos generados en data/backups/.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                    {backupsList.map(b => (
+                      <div
+                        key={b.fileName}
+                        className={`px-3 py-2 rounded-xl border flex items-center justify-between text-xs ${
+                          isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-slate-950/70 border-slate-800 text-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold truncate">{b.fileName}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {new Date(b.createdAt).toLocaleString('es-PE')}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] font-black text-emerald-600 dark:text-emerald-400 shrink-0 ml-2">
+                          {(b.sizeBytes / 1024).toFixed(1)} KB
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

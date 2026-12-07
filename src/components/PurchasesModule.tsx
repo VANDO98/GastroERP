@@ -1,17 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import {
-  ShoppingBag,
-  CheckCircle2,
-  Package,
-  Layers,
-  Sparkles
-} from 'lucide-react';
+import { ShoppingBag, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { MeasurementUnit, ItemType } from '../types';
 import { SearchableSelect, type SearchableOption } from './SearchableSelect';
 
 export const PurchasesModule: React.FC = () => {
-  const { ingredients, purchases, addPurchase, suppliers, themeMode } = useApp();
+  const { ingredients, addPurchase, suppliers, themeMode } = useApp();
   const isLight = themeMode !== 'dark';
 
   // Filtro por tipo de artículo (insumos, descartables, consumibles)

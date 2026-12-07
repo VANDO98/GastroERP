@@ -143,7 +143,8 @@ export const foodCostCupFigure: FigureDef<FoodCostCupData> = {
     const maxScale = data.isSubrecipe ? Math.max(sumPct, 1) : Math.max(100, sumPct);
 
     let cursor = 0;
-    const tagAnchors: Array<{ pos: Vec3; label: string; cost: number; side: number }> = [];
+    const tagAnchors: Array<{ pos: Vec3; label: string; dx: number; dy: number; active: boolean }> = [];
+    const shortName = (txt: string) => (txt.length > 12 ? txt.slice(0, 11).trimEnd() + '.' : txt);
 
     if (data.xray) {
       // Modo Rayos X: cada capa del BOM se dibuja como un disco/banda volumétrica apilada
@@ -161,18 +162,32 @@ export const foodCostCupFigure: FigureDef<FoodCostCupData> = {
         const zz1 = zAt(t1);
         s += turned(CX, CY, [[rr0, zz0], [rr1, zz1]], mat, upright, 1.4, 32);
 
-        if (idx < 3) {
+        if (data.isSubrecipe && idx === 0) {
           const midT = (t0 + t1) / 2;
           const midR = rAt(midT) - 0.8;
-          const ang = idx % 2 === 0 ? -Math.PI * 0.28 : Math.PI * 0.72;
+          const ang = -Math.PI * 0.25;
           tagAnchors.push({
             pos: [CX + Math.cos(ang) * midR, CY + Math.sin(ang) * midR, zAt(midT)],
-            label: `${layer.label} S/${layer.cost.toFixed(2)}`,
-            cost: layer.cost,
-            side: idx % 2 === 0 ? 1 : -1
+            label: `${shortName(layer.label)} S/${layer.cost.toFixed(2)}`,
+            dx: 48,
+            dy: -22,
+            active: true
           });
         }
       });
+
+      if (!data.isSubrecipe && cursor > 0.01 && data.price > 0) {
+        const costMidT = Math.max(0.04, cursor * 0.5);
+        const costMidR = rAt(costMidT) - 0.8;
+        const ang = -Math.PI * 0.25;
+        tagAnchors.push({
+          pos: [CX + Math.cos(ang) * costMidR, CY + Math.sin(ang) * costMidR, zAt(costMidT)],
+          label: `COSTO ${Math.round(data.foodCostPct)}%`,
+          dx: 48,
+          dy: -26,
+          active: true
+        });
+      }
 
       // Capa superior: Margen Bruto restante si es producto de carta
       if (!data.isSubrecipe && cursor < 0.97) {
@@ -199,10 +214,11 @@ export const foodCostCupFigure: FigureDef<FoodCostCupData> = {
         )}</g>`;
         if (data.showLabels && data.price > 0) {
           tagAnchors.push({
-            pos: [CX - rAt(0.84) * 0.65, CY + rAt(0.84) * 0.65, zAt(0.84)],
+            pos: [CX - rAt(0.82) * 0.65, CY + rAt(0.82) * 0.65, zAt(0.82)],
             label: `MARGEN ${Math.max(0, Math.round(data.marginPct))}%`,
-            cost: data.price - data.totalCost,
-            side: -1
+            dx: -48,
+            dy: -14,
+            active: false
           });
         }
       }
@@ -280,9 +296,9 @@ export const foodCostCupFigure: FigureDef<FoodCostCupData> = {
 
     s += slab(94, 14, 126, 52, B_H, B_H + 14, 3, CERAMIC, toneI, 1.8);
     const topMap = (u: number, v: number): Vec3 => [124 - v, 50 - u, B_H + 14.05];
-    s += uiText(topMap, 18, 22, data.isSubrecipe ? 'COSTO' : 'FOOD COST', 4.4, '#7a7365', 800);
+    s += uiText(topMap, 18, 22, data.isSubrecipe ? 'COSTO' : 'FOOD COST', 5.2, '#5c5548', 800);
     s += uiLabel(topMap, 3, 4, 33, 17, fcVal, {
-      size: 9,
+      size: 10.5,
       fill: badgeColor,
       col: onColor(badgeColor),
       r: 2.2,
@@ -291,10 +307,8 @@ export const foodCostCupFigure: FigureDef<FoodCostCupData> = {
 
     // Etiquetas Rayos X (si está activado)
     if (data.xray && data.showLabels) {
-      tagAnchors.forEach((a, i) => {
-        const dx = a.side > 0 ? 44 : -46;
-        const dy = -12 + i * 11;
-        s += tag(a.pos, dx, dy, a.label.toUpperCase(), i === 0, m.l);
+      tagAnchors.forEach(a => {
+        s += tag(a.pos, a.dx, a.dy, a.label.toUpperCase(), a.active, m.l, 1);
       });
     }
 
@@ -571,25 +585,25 @@ export const sodaTableFigure: FigureDef<SodaTableData> = {
 
     const drawSeat = (i: number) =>
       i < occupiedCount
-        ? uiPawn(seat[i][0], seat[i][1], 0, 1.22, uiPal(COL[i]))
-        : `<path d="${pd(ring(seat[i][0], seat[i][1], 8, 0.02, 24))}" fill="none" stroke="${INK}" stroke-width=".9" stroke-dasharray="2.4 2.4" opacity="0.5"/>`;
+        ? uiPawn(seat[i][0], seat[i][1], 0, 1.22, uiPal(COL[i]), 16)
+        : `<path d="${pd(ring(seat[i][0], seat[i][1], 8, 0.02, 18))}" fill="none" stroke="${INK}" stroke-width=".9" stroke-dasharray="2.4 2.4" opacity="0.5"/>`;
 
     s += drawSeat(0) + drawSeat(1) + drawSeat(2);
     s +=
-      turned(0, 0, [[9, 0], [4, 2.4], [3, 16]], DARK, upright, 1.5, 24) +
-      turned(0, 0, [[21, 16], [21, 19]], WOOD, upright, 1.9, 32);
-    s += shape(ring(0, 0, 16.5, 19.04, 32), mix('#fffdf6', matColor, 0.38), 0.9);
+      turned(0, 0, [[9, 0], [4, 2.4], [3, 16]], DARK, upright, 1.5, 18) +
+      turned(0, 0, [[21, 16], [21, 19]], WOOD, upright, 1.9, 18);
+    s += shape(ring(0, 0, 16.5, 19.04, 18), mix('#fffdf6', matColor, 0.38), 0.9);
 
     for (let i = 0; i < cupsCount; i++) {
       const [cx, cy] = cupAt[i];
       const cupFill = i === 0 ? m.l : COL[i % COL.length];
       s +=
-        turned(cx, cy, [[2.6, 19], [3.6, 25]], CERAMIC, upright, 1.1, 20) +
-        shape(ring(cx, cy, 2.8, 25.02, 16), cupFill, 0.6);
+        turned(cx, cy, [[2.6, 19], [3.6, 25]], CERAMIC, upright, 1.1, 16) +
+        shape(ring(cx, cy, 2.8, 25.02, 14), cupFill, 0.6);
     }
 
     if (data.status === 'por_cobrar') {
-      s += turned(8, -2, [[3.2, 19.1], [3.2, 23.2]], GOLD, upright, 1.1, 20);
+      s += turned(8, -2, [[3.2, 19.1], [3.2, 23.2]], GOLD, upright, 1.1, 16);
     }
 
     s += drawSeat(3);

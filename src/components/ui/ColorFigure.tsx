@@ -3,7 +3,8 @@ import {
   computeFit,
   computeRawFit,
   renderFigureSvg,
-  type FigureDef
+  type FigureDef,
+  type FitBox
 } from '../../lib/colorfigures/engine';
 import { FIGURES_REGISTRY, type FigureId } from '../../lib/colorfigures/figures';
 
@@ -17,14 +18,16 @@ export interface ColorFigureProps<TData = unknown> {
   raw?: boolean;
   hand?: boolean;
   wobble?: number;
+  fitKey?: string;
   className?: string;
   ariaLabel?: string;
   onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
 }
 
 const EMPTY_WEIGHTS: number[] = [];
+const FIT_CACHE = new Map<string, FitBox>();
 
-export function ColorFigure<TData = unknown>({
+function ColorFigureInner<TData = unknown>({
   figureId,
   progress = 0,
   time = 0,
@@ -34,6 +37,7 @@ export function ColorFigure<TData = unknown>({
   raw = false,
   hand = true,
   wobble = 1.8,
+  fitKey,
   className = '',
   ariaLabel,
   onClick
@@ -91,15 +95,26 @@ export function ColorFigure<TData = unknown>({
 
   const effectiveWeights = weights ? animWeights : EMPTY_WEIGHTS;
 
-  // Cachear encuadre estable para no recalcular en cada frame de animación
+  const resolvedFitKey = `${figureId}:${raw ? 'raw' : 'fit'}:${
+    fitKey ?? `${JSON.stringify(effectiveData)}:${weights?.length ?? 0}`
+  }`;
+
+  // Cachear encuadre estable a nivel de módulo para reutilizar entre tarjetas e instantes
   const fit = useMemo(() => {
+    if (fitKey) {
+      const cached = FIT_CACHE.get(resolvedFitKey);
+      if (cached) return cached;
+    }
     const refWeights = weights ? weights.map(() => 1) : [];
-    return raw
+    const box = raw
       ? computeRawFit(fig, effectiveData, refWeights, 8)
       : computeFit(fig, effectiveData, refWeights, 6);
-    // Recalcular fit solo cuando cambia el modo o estructura base (p.ej. cantidad de opciones o tipo de mesa)
+    if (fitKey) {
+      FIT_CACHE.set(resolvedFitKey, box);
+    }
+    return box;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [figureId, raw, JSON.stringify(effectiveData), weights?.length]);
+  }, [resolvedFitKey]);
 
   const { viewBox, innerHtml } = useMemo(
     () =>
@@ -146,3 +161,5 @@ export function ColorFigure<TData = unknown>({
     </div>
   );
 }
+
+export const ColorFigure = React.memo(ColorFigureInner) as typeof ColorFigureInner;

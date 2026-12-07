@@ -23,25 +23,30 @@ import type {
   TableConfig,
   ProductionOrder,
   ProductionOrderStatus,
-  IngredientCategory
+  IngredientCategory,
+  CashShift,
+  CashMovement
 } from '../types';
 import { initialIngredients } from '../data/initialInventory';
 import { initialMenuConfig } from '../data/menuConfig';
-import { initialDetailedInvoices } from '../data/initialInvoices';
 import { initialSuppliers } from '../data/initialSuppliers';
 import { initialCombos } from '../data/initialCombos';
 import { initialCompanyConfig } from '../data/initialCompanyConfig';
-import { initialPurchaseOrders } from '../data/initialPurchaseOrders';
 import { initialToppingsMaster } from '../data/initialToppingsMaster';
 import { initialTablesConfig } from '../data/initialTablesConfig';
-import { initialProductionOrders } from '../data/initialProductionOrders';
 import {
   socket,
   fetchBootstrap,
+  fetchAuthStatus,
+  loginWithPinApi,
+  setAuthToken,
+  reconnectSocketWithToken,
+  saveAuthConfigApi,
   saveCompanyConfig,
   saveMenuConfig,
   saveIngredients,
   saveTables,
+  patchTable,
   saveOrder,
   saveInvoice,
   saveSuppliers,
@@ -52,11 +57,32 @@ import {
   saveToppingsMaster,
   savePurchaseOrders,
   saveCombos,
-  saveCustomCategories,
   saveIngredientCategory,
   updateIngredientCategoryApi,
-  deleteIngredientCategoryApi
+  deleteIngredientCategoryApi,
+  saveCashShiftApi
 } from '../services/apiService';
+
+export interface CheckoutOptions {
+  paymentBreakdown?: {
+    efectivo?: number;
+    yape_plin?: number;
+    tarjeta?: number;
+  };
+  cashReceived?: number;
+  cashChange?: number;
+  discountAmount?: number;
+  discountReason?: string;
+  splitItemIds?: string[];
+}
+
+export type StaffRole = 'admin' | 'caja' | 'mozo' | 'barra';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  role: StaffRole;
+}
 
 
 // Mesas iniciales del local (vacías hasta recibir la configuración de SQLite)
@@ -139,13 +165,13 @@ export type BrandColorKey = 'papaya' | 'mango' | 'menta' | 'arandano' | 'chicha'
 
 export const BRAND_PALETTES: Record<
   BrandColorKey,
-  { name: string; hex: string; mid: string; light: string; dark: string }
+  { name: string; hex: string; mid: string; light: string; dark: string; ink: string }
 > = {
-  papaya: { name: 'Papaya', hex: '#ef6a4c', mid: '#cf5038', light: '#fde0d7', dark: '#4a2219' },
-  mango: { name: 'Mango', hex: '#f4b829', mid: '#d49c1f', light: '#fef1cc', dark: '#4e4a18' },
-  menta: { name: 'Menta', hex: '#3aa57a', mid: '#2c8461', light: '#d7f2e6', dark: '#1f4034' },
-  arandano: { name: 'Arándano', hex: '#5a79c2', mid: '#4461a3', light: '#dce5f7', dark: '#1c2948' },
-  chicha: { name: 'Chicha', hex: '#8c6bb5', mid: '#705296', light: '#ebe2f5', dark: '#37234d' }
+  papaya: { name: 'Papaya', hex: '#ef6a4c', mid: '#cf5038', light: '#fde0d7', dark: '#4a2219', ink: '#fffdf6' },
+  mango: { name: 'Mango', hex: '#f4b829', mid: '#d49c1f', light: '#fef1cc', dark: '#4e4a18', ink: '#231e16' },
+  menta: { name: 'Menta', hex: '#3aa57a', mid: '#2c8461', light: '#d7f2e6', dark: '#1f4034', ink: '#fffdf6' },
+  arandano: { name: 'Arándano', hex: '#5a79c2', mid: '#4461a3', light: '#dce5f7', dark: '#1c2948', ink: '#fffdf6' },
+  chicha: { name: 'Chicha', hex: '#8c6bb5', mid: '#705296', light: '#ebe2f5', dark: '#37234d', ink: '#fffdf6' }
 };
 
 interface AppContextType {
@@ -189,14 +215,31 @@ interface AppContextType {
   sendTableToKitchen: (tableId: string) => void;
   addManualDisposableToTable: (tableId: string, item: ManualDisposable) => void;
   removeManualDisposableFromTable: (tableId: string, ingredientId: string) => void;
-  checkoutAndCloseTable: (tableId: string, paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta') => Order;
+  checkoutAndCloseTable: (
+    tableId: string,
+    paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto',
+    options?: CheckoutOptions
+  ) => Order;
+  voidTableItemsWithReason: (
+    tableId: string,
+    itemIds: string[] | 'all',
+    reason: string,
+    registerAsWaste: boolean
+  ) => void;
+  transferTable: (fromTableId: string, toTableId: string) => void;
+  toggleProductActive: (productId: string) => void;
   cancelTable: (tableId: string) => void;
   addTakeoutTable: () => string;
   removeTakeoutTable: (tableId: string) => void;
+  mergeTables: (primaryTableId: string, secondaryTableIds: string[]) => void;
+  unmergeTable: (primaryTableId: string) => void;
 
   // KDS (Pantalla de Barra & Cocina)
   kdsOrders: TableOrder[];
   markKdsItemsReady: (tableId: string) => void;
+  markSingleKdsItemReady: (tableId: string, itemId: string) => void;
+  recallLastKdsDispatch: () => void;
+  kdsRecallCount: number;
 
   // Órdenes Históricas & POS
   orders: Order[];
@@ -275,10 +318,25 @@ interface AppContextType {
   disposablesCostToday: number; // Costo real de descartables descontados hoy
   disposablesRevenueToday: number; // Cobrado en descartables hoy
 
-  // Estado de Inicialización y Conexión con SQLite
+  // Estado de Inicialización, Seguridad y Conexión con SQLite
   isInitialLoading: boolean;
   syncError: string | null;
+  saveError: string | null;
+  dismissSaveError: () => void;
   retrySync: () => void;
+  authChecking: boolean;
+  authRequirePin: boolean;
+  currentUser: AuthUser | null;
+  loginWithPin: (pin: string) => Promise<void>;
+  logout: () => void;
+  setRequireAuthConfig: (enable: boolean) => Promise<void>;
+
+  // Caja y Arqueo de Turno
+  cashShifts: CashShift[];
+  activeCashShift: CashShift | null;
+  openCashShift: (openingCash: number, openedBy?: string) => void;
+  addCashMovement: (type: 'egreso' | 'ingreso', amount: number, reason: string) => void;
+  closeCashShift: (countedCash: number, notes?: string) => CashShift | null;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -329,6 +387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     root.style.setProperty('--brand', pal.hex);
     root.style.setProperty('--brand-m', pal.mid);
     root.style.setProperty('--brand-l', pal.light);
+    root.style.setProperty('--brand-ink', pal.ink);
   }, [themeMode, brandColor]);
 
   const toggleTheme = () => {
@@ -358,10 +417,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toppingsMaster, setToppingsMaster] = useState<ToppingMaster[]>(initialToppingsMaster);
   const [tablesConfig, setTablesConfig] = useState<TableConfig[]>(initialTablesConfig);
   const [productionOrders, setProductionOrders] = useState<ProductionOrder[]>([]);
+  const [cashShifts, setCashShifts] = useState<CashShift[]>([]);
+  const [kdsRecallHistory, setKdsRecallHistory] = useState<Array<{ tableId: string; previousItems: OrderItem[]; previousStatus: TableStatus }>>([]);
 
-  // Estado de inicialización y sincronización centralizada
+  // Estado de inicialización, autenticación y sincronización centralizada
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [authRequirePin, setAuthRequirePin] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+
+  const dismissSaveError = React.useCallback(() => setSaveError(null), []);
+
+  const persistSafe = React.useCallback((promise: Promise<unknown>, actionLabel = 'guardar cambios') => {
+    promise
+      .then(() => {
+        setSaveError(prev => (prev ? null : prev));
+      })
+      .catch((err: any) => {
+        const msg = err?.message || 'Error de conexión con SQLite';
+        console.error(`[Persist] Error al ${actionLabel}:`, err);
+        setSaveError(`No se pudo ${actionLabel}: ${msg}`);
+      });
+  }, []);
 
   // Bandera para evitar retransmitir al servidor lo que acabamos de recibir por WebSocket
   const isIncomingSocketUpdate = React.useRef(false);
@@ -392,6 +471,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data.productionOrders) setProductionOrders(data.productionOrders);
         if (data.customCategories) setCustomIngredientCategories(data.customCategories);
         if (data.ingredientCategories) setIngredientCategories(data.ingredientCategories);
+        if (data.cashShifts) setCashShifts(data.cashShifts);
 
         setIsInitialLoading(false);
         setSyncError(null);
@@ -410,6 +490,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     syncWithServer();
   }, [syncWithServer]);
 
+  const loginWithPin = React.useCallback(
+    async (pin: string) => {
+      const res = await loginWithPinApi(pin);
+      setAuthToken(res.token);
+      setCurrentUser(res.user);
+      setAuthChecking(false);
+      reconnectSocketWithToken();
+      retrySync();
+    },
+    [retrySync]
+  );
+
+  const logout = React.useCallback(() => {
+    setAuthToken(null);
+    setCurrentUser(null);
+    setAuthRequirePin(true);
+    reconnectSocketWithToken();
+  }, []);
+
+  const setRequireAuthConfig = React.useCallback(async (enable: boolean) => {
+    await saveAuthConfigApi(enable);
+    setAuthRequirePin(enable);
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setAuthToken(null);
+      setCurrentUser(null);
+      setAuthRequirePin(true);
+      setAuthChecking(false);
+      setIsInitialLoading(false);
+    };
+    window.addEventListener('gastro:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('gastro:unauthorized', onUnauthorized);
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
     let retryTimer: any = null;
@@ -421,11 +537,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    // 1. Cargar datos de inmediato
-    syncWithServer();
+    const startBootstrapAndSync = () => {
+      syncWithServer();
+      socket.on('connect', syncWithServer);
+      retryTimer = setTimeout(periodicSync, 5000);
+    };
 
-    // 2. Al conectar o reconectar el WebSocket, forzar sincronización fresca
-    socket.on('connect', syncWithServer);
+    // Verificar primero el estado de seguridad antes de pedir /bootstrap
+    fetchAuthStatus()
+      .then(status => {
+        if (!isMounted) return;
+        setAuthRequirePin(status.requireAuth);
+        if (status.authenticated && status.user) {
+          setCurrentUser(status.user);
+        } else {
+          setCurrentUser(null);
+        }
+        setAuthChecking(false);
+
+        if (status.requireAuth && !status.authenticated) {
+          setAuthToken(null);
+          setIsInitialLoading(false);
+          return;
+        }
+        startBootstrapAndSync();
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        // Fallback si el servidor aún está despertando: intentar flujo normal de reintento
+        setAuthChecking(false);
+        startBootstrapAndSync();
+      });
 
     // Escuchar eventos en vivo emitidos desde otros dispositivos en la red local
     const handleTablesUpdated = (updatedTables: TableOrder[]) => {
@@ -497,6 +639,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTimeout(() => { isIncomingSocketUpdate.current = false; }, 300);
     };
 
+    const handleCashShiftsUpdated = (shifts: CashShift[]) => {
+      isIncomingSocketUpdate.current = true;
+      setCashShifts(shifts);
+      setTimeout(() => { isIncomingSocketUpdate.current = false; }, 300);
+    };
+
     socket.on('tables:updated', handleTablesUpdated);
     socket.on('order:created', handleOrderCreated);
     socket.on('ingredients:updated', handleIngredientsUpdated);
@@ -508,6 +656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     socket.on('tables_config:updated', handleTablesConfigUpdated);
     socket.on('suppliers:updated', handleSuppliersUpdated);
     socket.on('ingredient_categories:updated', handleIngredientCategoriesUpdated);
+    socket.on('cashShifts:updated', handleCashShiftsUpdated);
 
     return () => {
       isMounted = false;
@@ -524,6 +673,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       socket.off('tables_config:updated', handleTablesConfigUpdated);
       socket.off('suppliers:updated', handleSuppliersUpdated);
       socket.off('ingredient_categories:updated', handleIngredientCategoriesUpdated);
+      socket.off('cashShifts:updated', handleCashShiftsUpdated);
     };
   }, []);
 
@@ -552,7 +702,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         }
       });
-      saveIngredients(next).catch(() => {});
+      persistSafe(saveIngredients(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -560,7 +710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateIngredient = (updated: Ingredient) => {
     setIngredients(prev => {
       const next = prev.map(item => (item.id === updated.id ? updated : item));
-      saveIngredients(next).catch(() => {});
+      persistSafe(saveIngredients(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -583,7 +733,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setIngredients(prev => {
       const next = [...prev, item];
-      saveIngredients(next).catch(() => {});
+      persistSafe(saveIngredients(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -591,25 +741,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Recetas
   const updateMenuConfig = (newConfig: MenuConfig) => {
     setMenuConfig(newConfig);
-    saveMenuConfig(newConfig).catch(() => {});
+    persistSafe(saveMenuConfig(newConfig), 'sincronizar datos con SQLite');
   };
 
   const addNewProductRecipe = (product: Product, lineId: string, categoryId: string) => {
     setMenuConfig(prev => {
       const updatedLines = prev.lines.map(line => {
         if (line.id === lineId) {
-          const updatedCategories = line.categories.map(cat => {
-            if (cat.id === categoryId) {
-              return { ...cat, products: [...cat.products, product] };
-            }
-            return cat;
-          });
+          const catExists = line.categories.some(cat => cat.id === categoryId);
+          const updatedCategories = catExists
+            ? line.categories.map(cat => {
+                if (cat.id === categoryId) {
+                  return { ...cat, products: [...cat.products, product] };
+                }
+                return cat;
+              })
+            : categoryId === 'cat-subrecetas-base'
+            ? [
+                ...line.categories,
+                {
+                  id: 'cat-subrecetas-base',
+                  name: 'Subrecetas Base & Pre-elaborados',
+                  icon: '🥣',
+                  products: [product]
+                }
+              ]
+            : line.categories;
           return { ...line, categories: updatedCategories };
         }
         return line;
       });
       const next = { ...prev, lines: updatedLines };
-      saveMenuConfig(next).catch(() => {});
+      persistSafe(saveMenuConfig(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -624,7 +787,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }))
       }));
       const next = { ...prev, lines: updatedLines };
-      saveMenuConfig(next).catch(() => {});
+      persistSafe(saveMenuConfig(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -652,7 +815,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return line;
       });
       const next = { ...prev, lines: updatedLines };
-      saveMenuConfig(next).catch(() => {});
+      persistSafe(saveMenuConfig(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -772,7 +935,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return tbl;
       });
-      saveTables(next).catch(() => {});
+      const updatedOne = next.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'actualizar mesa en SQLite');
+      }
       return next;
     });
   };
@@ -804,7 +970,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return tbl;
       });
-      saveTables(next).catch(() => {});
+      const updatedOne = next.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'actualizar mesa en SQLite');
+      }
       return next;
     });
   };
@@ -825,7 +994,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return tbl;
       });
-      saveTables(next).catch(() => {});
+      const updatedOne = next.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'actualizar mesa en SQLite');
+      }
       return next;
     });
   };
@@ -851,17 +1023,190 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
       // Persistir de inmediato al servidor para sincronizar KDS en tiempo real
-      saveTables(updatedTables).catch(() => {});
+      const updatedOne = updatedTables.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'enviar comanda a barra');
+      }
       return updatedTables;
     });
   };
 
-  // Descontar inventario por receta BOM + modificadores + descartables automáticos + descartables manuales usando FIFO
+  // Helper unificado para resolver consumo real por unidad y costo real de un OrderItem
+  const resolveItemConsumptionAndCost = (
+    item: OrderItem,
+    enableDisposables: boolean,
+    ingredientsList: Ingredient[],
+    allProducts: Product[]
+  ): { entries: Array<{ ingredientId: string; totalQty: number; isDisposable: boolean }>; unitCost: number } => {
+    const modLabelsLower = (item.selectedModifiers || []).map(m => m.label.toLowerCase());
+    const hasSinAzucar =
+      item.selectedModifiers?.some(m => m.id === 'mod-sin-azucar') ||
+      modLabelsLower.some(l => l.includes('sin azucar') || l.includes('sin azúcar'));
+    const hasSinMayonesa = modLabelsLower.some(l => l.includes('sin mayonesa'));
+    const hasSinMantequilla = modLabelsLower.some(l => l.includes('sin mantequilla'));
+
+    const isUsingRescuePulp = item.selectedSourceType === 'pulpa_rescate';
+    const getEffectiveIngredientAndQty = (origId: string, origQty: number) => {
+      const fruitSelection = item.selectedFruitSources?.[origId];
+      const usePulp = fruitSelection !== undefined ? fruitSelection === 'pulpa_rescate' : isUsingRescuePulp;
+      if (!usePulp) return { targetId: origId, quantity: origQty };
+
+      if (origId === 'sub-mix-surtido-fresco' || origId.includes('surtid')) {
+        return { targetId: 'ing-pulpa-mixta', quantity: 0.150 };
+      }
+      if (origId === 'sub-porcion-mango-fresco' || origId === 'ing-mango' || origId.includes('mango')) {
+        return { targetId: 'ing-pulpa-mango', quantity: 0.180 };
+      }
+      if (origId === 'sub-porcion-fresa-limpia' || origId === 'ing-fresa' || origId.includes('fresa')) {
+        return { targetId: 'ing-pulpa-fresa', quantity: 0.150 };
+      }
+      if (origId === 'sub-porcion-papaya-limpia' || origId === 'ing-papaya' || origId.includes('papaya')) {
+        return { targetId: 'ing-pulpa-papaya', quantity: 0.150 };
+      }
+      if (origId === 'sub-porcion-pina-limpia' || origId === 'ing-pina' || origId.includes('pina') || origId.includes('piña')) {
+        return { targetId: 'ing-pulpa-pina', quantity: 0.150 };
+      }
+      return { targetId: origId, quantity: origQty };
+    };
+
+    // Exclusiones dinámicas configuradas desde ToppingsMaster / Recetas (actionType === 'exclude')
+    const excludedIngredientIds = new Set<string>();
+    (item.selectedModifiers || []).forEach(mod => {
+      const masterTop = mod.toppingMasterId
+        ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
+        : undefined;
+      if (mod.actionType === 'exclude' || masterTop?.actionType === 'exclude') {
+        const targetExcludedId = mod.ingredientId || masterTop?.ingredientId;
+        if (targetExcludedId) excludedIngredientIds.add(targetExcludedId);
+      }
+    });
+
+    const isExcludedIngredient = (ingId: string, ingName?: string) => {
+      if (excludedIngredientIds.has(ingId)) return true;
+      const lower = (ingName || '').toLowerCase();
+      if (hasSinAzucar && (ingId.includes('azucar') || lower.includes('azucar') || lower.includes('azúcar'))) {
+        return true;
+      }
+      if (hasSinMayonesa && (ingId.includes('mayonesa') || lower.includes('mayonesa'))) {
+        return true;
+      }
+      if (hasSinMantequilla && (ingId.includes('mantequilla') || lower.includes('mantequilla'))) {
+        return true;
+      }
+      return false;
+    };
+
+    const perUnitEntries: Array<{ ingredientId: string; qtyPerUnit: number; isDisposable: boolean }> = [];
+
+    if (item.isCombo && item.comboItems) {
+      item.comboItems.forEach(ci => {
+        const prod = allProducts.find(p => p.id === ci.productId);
+        if (!prod) return;
+        prod.recipeBom.forEach(bom => {
+          const { targetId, quantity } = getEffectiveIngredientAndQty(bom.ingredientId, bom.quantity);
+          const ing = ingredientsList.find(i => i.id === targetId);
+          const isDisp = Boolean(bom.isDisposable || ing?.itemType === 'descartable');
+          if (isDisp && !enableDisposables) return;
+          if (isExcludedIngredient(targetId, ing?.name)) return;
+          perUnitEntries.push({ ingredientId: targetId, qtyPerUnit: quantity * ci.quantity, isDisposable: isDisp });
+        });
+      });
+    } else {
+      const prod = allProducts.find(p => p.id === item.productId);
+      const sourceBom = item.recipeBom && item.recipeBom.length > 0 ? item.recipeBom : prod?.recipeBom || [];
+      sourceBom.forEach(bom => {
+        const { targetId, quantity } = getEffectiveIngredientAndQty(bom.ingredientId, bom.quantity);
+        const ing = ingredientsList.find(i => i.id === targetId);
+        const isDisp = Boolean(bom.isDisposable || ing?.itemType === 'descartable');
+        if (isDisp && !enableDisposables) return;
+        if (isExcludedIngredient(targetId, ing?.name)) return;
+        perUnitEntries.push({ ingredientId: targetId, qtyPerUnit: quantity, isDisposable: isDisp });
+      });
+    }
+
+    // Slots dinámicos (ej. bolas de helado, panes, proteínas)
+    if (item.selectedSlots && item.selectedSlots.length > 0) {
+      item.selectedSlots.forEach(slot => {
+        if (slot.ingredientId && slot.quantity > 0) {
+          perUnitEntries.push({ ingredientId: slot.ingredientId, qtyPerUnit: slot.quantity, isDisposable: false });
+        }
+      });
+    }
+
+    // Presentación / descartables de servido seleccionados explícitamente
+    if (item.selectedServing) {
+      if (item.selectedServing.disposables && item.selectedServing.disposables.length > 0) {
+        item.selectedServing.disposables.forEach(d => {
+          if (d.ingredientId && d.quantity > 0) {
+            perUnitEntries.push({ ingredientId: d.ingredientId, qtyPerUnit: d.quantity, isDisposable: true });
+          }
+        });
+      } else if (item.selectedServing.ingredientId) {
+        perUnitEntries.push({ ingredientId: item.selectedServing.ingredientId, qtyPerUnit: 1, isDisposable: true });
+      }
+    }
+
+    // Modificadores y toppings adicionales (excluyendo actionType === 'exclude')
+    (item.selectedModifiers || []).forEach(mod => {
+      const masterTop = mod.toppingMasterId
+        ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
+        : undefined;
+      if (mod.actionType === 'exclude' || masterTop?.actionType === 'exclude') {
+        return;
+      }
+
+      const effectiveIngredientId = mod.selectedVariantIngredientId || mod.ingredientId;
+      if (effectiveIngredientId && mod.quantity && mod.quantity > 0) {
+        perUnitEntries.push({ ingredientId: effectiveIngredientId, qtyPerUnit: mod.quantity, isDisposable: false });
+        return;
+      }
+      if (masterTop) {
+        const targetIngId = mod.selectedVariantIngredientId || masterTop.ingredientId;
+        if (masterTop.portionQuantity > 0) {
+          perUnitEntries.push({ ingredientId: targetIngId, qtyPerUnit: masterTop.portionQuantity, isDisposable: false });
+        }
+        return;
+      }
+      const prod = allProducts.find(p => p.id === item.productId);
+      const foundMod = prod?.quickModifiers.find(m => m.id === mod.id);
+      if (foundMod?.actionType === 'exclude') return;
+      const fallbackIngId = mod.selectedVariantIngredientId || foundMod?.ingredientId;
+      if (fallbackIngId && foundMod?.quantity) {
+        perUnitEntries.push({ ingredientId: fallbackIngId, qtyPerUnit: foundMod.quantity, isDisposable: false });
+      } else if (foundMod?.inventoryImpact) {
+        foundMod.inventoryImpact.forEach(impact => {
+          perUnitEntries.push({ ingredientId: impact.ingredientId, qtyPerUnit: impact.qtyDelta, isDisposable: false });
+        });
+      }
+    });
+
+    let unitCost = perUnitEntries.reduce((acc, entry) => {
+      const ing = ingredientsList.find(i => i.id === entry.ingredientId);
+      return acc + (ing ? ing.costPerUnit * entry.qtyPerUnit : 0);
+    }, 0);
+
+    if (perUnitEntries.length === 0) {
+      const prod = allProducts.find(p => p.id === item.productId);
+      if (prod?.targetCost) unitCost = prod.targetCost;
+    }
+
+    return {
+      entries: perUnitEntries.map(e => ({
+        ingredientId: e.ingredientId,
+        totalQty: e.qtyPerUnit * item.quantity,
+        isDisposable: e.isDisposable
+      })),
+      unitCost: Number(unitCost.toFixed(2))
+    };
+  };
+
+  // Descontar inventario por receta BOM + slots + modificadores + descartables usando FIFO
   const deductInventoryWithFifo = (
     items: OrderItem[],
     enableDisposables: boolean,
     manualDisposables?: ManualDisposable[]
   ) => {
+    const allProducts = menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products));
     setIngredients(prevIngredients => {
       let updated = [...prevIngredients];
 
@@ -873,237 +1218,118 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       };
 
-      // 1. Descontar ítems de orden (productos regulares o combos)
       items.forEach(item => {
-        // Regla estricta: si el cliente eligió Sin Azúcar, anula el 100% del consumo de azúcar
-        const hasSinAzucar = item.selectedModifiers?.some(
-          m => m.id === 'mod-sin-azucar' || m.label.toLowerCase().includes('sin azucar') || m.label.toLowerCase().includes('sin azúcar')
-        );
-
-        // Si el operario de KDS seleccionó Pulpa de Rescate para este ítem o fruta:
-        const isUsingRescuePulp = item.selectedSourceType === 'pulpa_rescate';
-        const getEffectiveIngredientAndQty = (origId: string, origQty: number) => {
-          const fruitSelection = item.selectedFruitSources?.[origId];
-          const usePulp = fruitSelection !== undefined ? fruitSelection === 'pulpa_rescate' : isUsingRescuePulp;
-          if (!usePulp) return { targetId: origId, quantity: origQty };
-
-          if (origId === 'sub-mix-surtido-fresco' || origId.includes('surtid')) {
-            return { targetId: 'ing-pulpa-mixta', quantity: 0.150 };
-          }
-          if (origId === 'sub-porcion-mango-fresco' || origId === 'ing-mango' || origId.includes('mango')) {
-            return { targetId: 'ing-pulpa-mango', quantity: 0.180 };
-          }
-          if (origId === 'sub-porcion-fresa-limpia' || origId === 'ing-fresa' || origId.includes('fresa')) {
-            return { targetId: 'ing-pulpa-fresa', quantity: 0.150 };
-          }
-          if (origId === 'sub-porcion-papaya-limpia' || origId === 'ing-papaya' || origId.includes('papaya')) {
-            return { targetId: 'ing-pulpa-papaya', quantity: 0.150 };
-          }
-          if (origId === 'sub-porcion-pina-limpia' || origId === 'ing-pina' || origId.includes('pina') || origId.includes('piña')) {
-            return { targetId: 'ing-pulpa-pina', quantity: 0.150 };
-          }
-          return { targetId: origId, quantity: origQty };
-        };
-
-        if (item.isCombo && item.comboItems) {
-          const allProducts = menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products));
-          item.comboItems.forEach(ci => {
-            const prod = allProducts.find(p => p.id === ci.productId);
-            if (prod) {
-              prod.recipeBom.forEach(bom => {
-                const { targetId: targetIngId, quantity: effectiveQty } = getEffectiveIngredientAndQty(bom.ingredientId, bom.quantity);
-                const ing = updated.find(i => i.id === targetIngId);
-                const isItemDisposable = bom.isDisposable || ing?.itemType === 'descartable';
-                if (isItemDisposable && !enableDisposables) {
-                  return;
-                }
-                const isSugar = targetIngId.includes('azucar') || ing?.name.toLowerCase().includes('azucar') || ing?.name.toLowerCase().includes('azúcar');
-                if (hasSinAzucar && isSugar) {
-                  return;
-                }
-                applyDeduction(targetIngId, effectiveQty * ci.quantity * item.quantity);
-              });
-            }
-          });
-        } else {
-          item.recipeBom.forEach(bom => {
-            const { targetId: targetIngId, quantity: effectiveQty } = getEffectiveIngredientAndQty(bom.ingredientId, bom.quantity);
-            const ing = updated.find(i => i.id === targetIngId);
-            const isItemDisposable = bom.isDisposable || ing?.itemType === 'descartable';
-            if (isItemDisposable && !enableDisposables) {
-              return;
-            }
-            const isSugar = targetIngId.includes('azucar') || ing?.name.toLowerCase().includes('azucar') || ing?.name.toLowerCase().includes('azúcar');
-            if (hasSinAzucar && isSugar) {
-              return;
-            }
-            applyDeduction(targetIngId, effectiveQty * item.quantity);
-          });
-        }
-
-        // 1.1 Descuento de slots de sabor dinámicos (ej. Bolas de helado en Helado Simple, Doble, Triple, Banana Split)
-        if (item.selectedSlots && item.selectedSlots.length > 0) {
-          item.selectedSlots.forEach(slot => {
-            if (slot.ingredientId && slot.quantity > 0) {
-              applyDeduction(slot.ingredientId, slot.quantity * item.quantity);
-            }
-          });
-        }
-
-        // 1.2 Descuento de envases o descartables de la presentación seleccionada (soporte multi-descartable)
-        if (item.selectedServing) {
-          if (item.selectedServing.disposables && item.selectedServing.disposables.length > 0) {
-            item.selectedServing.disposables.forEach(d => {
-              if (d.ingredientId && d.quantity > 0) {
-                applyDeduction(d.ingredientId, d.quantity * item.quantity);
-              }
-            });
-          } else if (item.selectedServing.ingredientId) {
-            applyDeduction(item.selectedServing.ingredientId, 1 * item.quantity);
-          }
-        }
-
-        // 1.3 Descuento estricto de Toppings vinculados a insumos o subrecetas (incluyendo variantes de sabor)
-        item.selectedModifiers.forEach(mod => {
-          // Si el topping tiene una variante de sabor específica elegida por el mozo (ej. Helado Lúcuma):
-          const effectiveIngredientId = mod.selectedVariantIngredientId || mod.ingredientId;
-
-          // 1. Modificador con descuento directo de insumo y porción
-          if (effectiveIngredientId && mod.quantity && mod.quantity > 0) {
-            applyDeduction(effectiveIngredientId, mod.quantity * item.quantity);
-            return;
-          }
-          // 2. Modificador registrado en catálogo maestro de toppings
-          if (mod.toppingMasterId) {
-            const masterTop = toppingsMaster.find(t => t.id === mod.toppingMasterId);
-            if (masterTop) {
-              const targetIngId = mod.selectedVariantIngredientId || masterTop.ingredientId;
-              applyDeduction(targetIngId, masterTop.portionQuantity * item.quantity);
-              return;
-            }
-          }
-          // 3. Fallback: buscar en modificadores de la receta del producto
-          const allProducts = menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products));
-          const prod = allProducts.find(p => p.id === item.productId);
-          const foundMod = prod?.quickModifiers.find(m => m.id === mod.id);
-          const fallbackIngId = mod.selectedVariantIngredientId || foundMod?.ingredientId;
-          if (fallbackIngId && foundMod?.quantity) {
-            applyDeduction(fallbackIngId, foundMod.quantity * item.quantity);
-          } else if (foundMod?.inventoryImpact) {
-            foundMod.inventoryImpact.forEach(impact => {
-              applyDeduction(impact.ingredientId, impact.qtyDelta * item.quantity);
-            });
-          }
+        const { entries } = resolveItemConsumptionAndCost(item, enableDisposables, updated, allProducts);
+        entries.forEach(entry => {
+          applyDeduction(entry.ingredientId, entry.totalQty);
         });
       });
 
-      // 2. Descontar descartables manuales libres
       if (manualDisposables && manualDisposables.length > 0) {
         manualDisposables.forEach(manual => {
           applyDeduction(manual.ingredientId, manual.quantity);
         });
       }
 
-      saveIngredients(updated).catch(() => {});
+      persistSafe(saveIngredients(updated), 'sincronizar datos con SQLite');
       return updated;
     });
   };
 
-  // Cobrar y Cerrar / Liberar Mesa
+  // Cobrar y Cerrar / Liberar Mesa (soporta pago mixto, vuelto, descuento y división de cuenta)
   // Lógica mixta descartables: si costo real ≤ S/1.50 → cobra S/1.00; si supera → cobra costo real
-  const DISPOSABLES_STD_CHARGE = 1.00;  // Cobro estándar fijo
-  const DISPOSABLES_THRESHOLD = 1.50;   // Umbral: si el costo real supera esto, se cobra costo real
+  const DISPOSABLES_STD_CHARGE = 1.00;
+  const DISPOSABLES_THRESHOLD = 1.50;
+
+  const activeCashShift = cashShifts.find(s => s.status === 'abierto') || null;
 
   const checkoutAndCloseTable = (
     tableId: string,
-    paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta'
+    paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto',
+    options?: CheckoutOptions
   ): Order => {
     const targetTable = tables.find(t => t.tableId === tableId);
     if (!targetTable || (targetTable.items.length === 0 && targetTable.manualDisposables.length === 0)) {
-      throw new Error("Mesa vacía");
+      throw new Error('Mesa vacía');
     }
 
     const allProducts = menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products));
+    const splitSet =
+      options?.splitItemIds && options.splitItemIds.length > 0
+        ? new Set(options.splitItemIds)
+        : null;
+    const isPartialSplit = Boolean(splitSet && splitSet.size < targetTable.items.length);
+    const billedItems = isPartialSplit
+      ? targetTable.items.filter(it => splitSet!.has(it.id))
+      : targetTable.items;
+    const billedManualDisposables = isPartialSplit ? [] : targetTable.manualDisposables;
+    const applyAutoDisposables = targetTable.enableDisposables && !isPartialSplit;
 
-    // Calcular costo real de descartables automáticos del BOM
+    // Calcular costo real de descartables del BOM + presentaciones cuando están activos
     let realDisposablesCost = 0;
-    if (targetTable.enableDisposables) {
-      targetTable.items.forEach(item => {
-        item.recipeBom.forEach(bom => {
-          const ing = ingredients.find(i => i.id === bom.ingredientId);
-          const isItemDisposable = bom.isDisposable || ing?.itemType === 'descartable';
-          if (isItemDisposable && ing) {
-            realDisposablesCost += ing.costPerUnit * bom.quantity * item.quantity;
+    if (applyAutoDisposables) {
+      billedItems.forEach(item => {
+        const { entries } = resolveItemConsumptionAndCost(item, true, ingredients, allProducts);
+        entries.forEach(e => {
+          if (e.isDisposable) {
+            const ing = ingredients.find(i => i.id === e.ingredientId);
+            if (ing) realDisposablesCost += ing.costPerUnit * e.totalQty;
           }
         });
       });
     }
 
-    // Costo real de descartables manuales libres (taper, bolsa, etc.)
-    const manualDisposablesCost = targetTable.manualDisposables.reduce(
+    const manualDisposablesCost = billedManualDisposables.reduce(
       (acc, m) => acc + m.quantity * m.unitPrice,
       0
     );
 
-    // Lógica de cobro mixto: S/1.00 estándar, o costo real si supera el umbral
-    const autoDisposablesCharge = !targetTable.enableDisposables
+    const autoDisposablesCharge = !applyAutoDisposables
       ? 0
       : realDisposablesCost > DISPOSABLES_THRESHOLD
       ? Number(realDisposablesCost.toFixed(2))
       : DISPOSABLES_STD_CHARGE;
 
-    // Total de ítems sin descartables manuales
-    const itemsOnlyTotal = targetTable.items.reduce((acc, curr) => acc + curr.itemTotal, 0);
-    // Total con cobro de descartables
-    const grandTotal = Number((itemsOnlyTotal + autoDisposablesCharge + manualDisposablesCost).toFixed(2));
+    const itemsOnlyTotal = billedItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
+    const grossTotal = Number((itemsOnlyTotal + autoDisposablesCharge + manualDisposablesCost).toFixed(2));
+    const discountAmount = Math.min(grossTotal, Math.max(0, Number(options?.discountAmount) || 0));
+    const netTotal = Number(Math.max(0, grossTotal - discountAmount).toFixed(2));
 
-    const itemsWithCost: OrderItem[] = targetTable.items.map(curr => {
-      let unitCost = 0;
-      if (curr.isCombo && curr.comboItems) {
-        unitCost = curr.comboItems.reduce((acc, ci) => {
-          const p = allProducts.find(prod => prod.id === ci.productId);
-          if (!p) return acc;
-          const pCost = p.recipeBom.reduce((bomAcc, b) => {
-            const ing = ingredients.find(i => i.id === b.ingredientId);
-            return bomAcc + (ing ? ing.costPerUnit * b.quantity : 0);
-          }, 0);
-          return acc + pCost * ci.quantity;
-        }, 0);
-      } else {
-        const prod = allProducts.find(p => p.id === curr.productId);
-        if (curr.recipeBom && curr.recipeBom.length > 0) {
-          unitCost = curr.recipeBom.reduce((bomAcc, b) => {
-            const ing = ingredients.find(i => i.id === b.ingredientId);
-            return bomAcc + (ing ? ing.costPerUnit * b.quantity : 0);
-          }, 0);
-        } else if (prod) {
-          unitCost = prod.targetCost;
-        }
-      }
+    // En Perú los precios de carta incluyen IGV (18%): subtotal = total / 1.18
+    const subtotal = Number((netTotal / 1.18).toFixed(2));
+    const tax = Number((netTotal - subtotal).toFixed(2));
+
+    const itemsWithCost: OrderItem[] = billedItems.map(curr => {
+      const { unitCost } = resolveItemConsumptionAndCost(curr, applyAutoDisposables, ingredients, allProducts);
       const totalCost = Number((unitCost * curr.quantity).toFixed(2));
       return {
         ...curr,
-        unitCost: Number(unitCost.toFixed(2)),
+        unitCost,
         totalCost
       };
     });
 
     const projectedCost = Number(itemsWithCost.reduce((acc, curr) => acc + (curr.totalCost || 0), 0).toFixed(2));
-
     const newTicketNumber = orders.length > 0 ? orders[0].ticketNumber + 1 : 101;
     const newOrder: Order = {
       id: `ord-${Date.now()}`,
       ticketNumber: newTicketNumber,
       createdAt: new Date().toISOString(),
       tableId: targetTable.tableId,
-      tableName: targetTable.tableName,
+      tableName: isPartialSplit ? `${targetTable.tableName} (Parcial)` : targetTable.tableName,
       items: itemsWithCost,
-      manualDisposables: targetTable.manualDisposables,
-      subtotal: grandTotal,
-      tax: Number((grandTotal * 0.18).toFixed(2)),
-      total: grandTotal,
+      manualDisposables: billedManualDisposables,
+      subtotal,
+      tax,
+      total: netTotal,
       totalFoodCost: projectedCost,
       paymentMethod,
+      paymentBreakdown: options?.paymentBreakdown,
+      cashReceived: options?.cashReceived,
+      cashChange: options?.cashChange,
+      discountAmount: discountAmount > 0 ? discountAmount : undefined,
+      discountReason: discountAmount > 0 ? options?.discountReason?.trim() || 'Descuento aplicado' : undefined,
+      cashShiftId: activeCashShift?.id,
       customerName: targetTable.customerName,
       orderType: targetTable.tableId.startsWith('llevar') ? 'para_llevar' : 'para_mesa',
       status: 'completado',
@@ -1111,71 +1337,329 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       disposablesCharged: Number((autoDisposablesCharge + manualDisposablesCost).toFixed(2))
     };
 
-    deductInventoryWithFifo(
-      targetTable.items,
-      targetTable.enableDisposables,
-      targetTable.manualDisposables
-    );
+    deductInventoryWithFifo(billedItems, applyAutoDisposables, billedManualDisposables);
 
     setOrders(prev => [newOrder, ...prev]);
-    saveOrder(newOrder).catch(() => {});
+    persistSafe(saveOrder(newOrder), 'sincronizar datos con SQLite');
+
+    if (isPartialSplit) {
+      // Remover solo los ítems pagados y mantener la mesa abierta con el saldo restante
+      setTables(prev => {
+        const nextTables = prev.map(tbl => {
+          if (tbl.tableId !== tableId) return tbl;
+          const remainingItems = tbl.items.filter(it => !splitSet!.has(it.id));
+          const remItemsTotal = remainingItems.reduce((acc, it) => acc + it.itemTotal, 0);
+          const remManualsTotal = (tbl.manualDisposables || []).reduce((acc, m) => acc + m.quantity * m.unitPrice, 0);
+          const remDispCharge = computeTableDisposablesCharge(remainingItems, tbl.enableDisposables);
+          const remTotal = Number((remItemsTotal + remManualsTotal + remDispCharge).toFixed(2));
+          return {
+            ...tbl,
+            items: remainingItems,
+            total: remTotal,
+            status: remainingItems.length === 0 && (tbl.manualDisposables || []).length === 0 ? ('libre' as TableStatus) : tbl.status
+          };
+        });
+        const updatedOne = nextTables.find(t => t.tableId === tableId);
+        if (updatedOne) {
+          persistSafe(patchTable(updatedOne), 'actualizar cuenta dividida en SQLite');
+        }
+        return nextTables;
+      });
+      return newOrder;
+    }
+
+    const isConfiguredTable = tablesConfig.some(tc => tc.id === tableId);
+    const fallbackTableId = tablesConfig[0]?.id || '';
+    const getBaseTableName = (tid: string) =>
+      tablesConfig.find(tc => tc.id === tid)?.numberName || tid;
 
     setTables(prev => {
+      const childIdsSet = new Set<string>(targetTable.mergedChildren || []);
+      prev.forEach(tbl => {
+        if (tbl.mergedParentId === tableId) {
+          childIdsSet.add(tbl.tableId);
+        }
+      });
+
       let nextTables: TableOrder[];
-      if (tableId.startsWith('llevar-')) {
-        nextTables = prev.filter(tbl => tbl.tableId !== tableId);
+      if (tableId.startsWith('llevar-') || !isConfiguredTable) {
+        nextTables = prev
+          .filter(tbl => tbl.tableId !== tableId)
+          .map(tbl =>
+            childIdsSet.has(tbl.tableId)
+              ? {
+                  ...tbl,
+                  tableName: getBaseTableName(tbl.tableId),
+                  status: 'libre' as TableStatus,
+                  items: [],
+                  manualDisposables: [],
+                  customerName: '',
+                  total: 0,
+                  sentToKitchenAt: undefined,
+                  mergedParentId: undefined,
+                  mergedChildren: []
+                }
+              : tbl
+          );
       } else {
         nextTables = prev.map(tbl =>
-          tbl.tableId === tableId
+          tbl.tableId === tableId || childIdsSet.has(tbl.tableId)
             ? {
                 ...tbl,
-                status: 'libre',
+                tableName: getBaseTableName(tbl.tableId),
+                status: 'libre' as TableStatus,
                 items: [],
                 manualDisposables: [],
                 customerName: '',
                 total: 0,
-                sentToKitchenAt: undefined
+                sentToKitchenAt: undefined,
+                mergedParentId: undefined,
+                mergedChildren: []
               }
             : tbl
         );
       }
-      saveTables(nextTables).catch(() => {});
+      persistSafe(saveTables(nextTables), 'sincronizar datos con SQLite');
       return nextTables;
     });
 
-    if (tableId.startsWith('llevar-') && activeTableId === tableId) {
-      setActiveTableId('mesa-1');
+    if ((tableId.startsWith('llevar-') || !isConfiguredTable) && activeTableId === tableId) {
+      setActiveTableId(fallbackTableId);
     }
 
     return newOrder;
   };
 
 
-  // Cancelar mesa o cerrar orden para llevar dinámica
+  // Cancelar mesa o cerrar orden para llevar dinámica (si estaba unida, separa todas a su estado original)
   const cancelTable = (tableId: string) => {
+    const isConfiguredTable = tablesConfig.some(tc => tc.id === tableId);
+    const fallbackTableId = tablesConfig[0]?.id || '';
+    const getBaseTableName = (tid: string) =>
+      tablesConfig.find(tc => tc.id === tid)?.numberName || tid;
+
     setTables(prev => {
+      const target = prev.find(t => t.tableId === tableId);
+      const childIdsSet = new Set<string>(target?.mergedChildren || []);
+      prev.forEach(tbl => {
+        if (tbl.mergedParentId === tableId) {
+          childIdsSet.add(tbl.tableId);
+        }
+      });
+
       let nextTables: TableOrder[];
-      if (tableId.startsWith('llevar-')) {
-        nextTables = prev.filter(tbl => tbl.tableId !== tableId);
+      if (tableId.startsWith('llevar-') || !isConfiguredTable) {
+        nextTables = prev
+          .filter(tbl => tbl.tableId !== tableId)
+          .map(tbl =>
+            childIdsSet.has(tbl.tableId)
+              ? {
+                  ...tbl,
+                  tableName: getBaseTableName(tbl.tableId),
+                  status: 'libre' as TableStatus,
+                  items: [],
+                  manualDisposables: [],
+                  customerName: '',
+                  total: 0,
+                  sentToKitchenAt: undefined,
+                  mergedParentId: undefined,
+                  mergedChildren: []
+                }
+              : tbl
+          );
         if (activeTableId === tableId) {
-          setActiveTableId('mesa-1');
+          setActiveTableId(fallbackTableId);
         }
       } else {
         nextTables = prev.map(tbl =>
-          tbl.tableId === tableId
+          tbl.tableId === tableId || childIdsSet.has(tbl.tableId)
             ? {
                 ...tbl,
-                status: 'libre',
+                tableName: getBaseTableName(tbl.tableId),
+                status: 'libre' as TableStatus,
                 items: [],
                 manualDisposables: [],
                 customerName: '',
                 total: 0,
-                sentToKitchenAt: undefined
+                sentToKitchenAt: undefined,
+                mergedParentId: undefined,
+                mergedChildren: []
               }
             : tbl
         );
       }
-      saveTables(nextTables).catch(() => {});
+      persistSafe(saveTables(nextTables), 'sincronizar datos con SQLite');
+      return nextTables;
+    });
+  };
+
+  // Unir mesas físicas bajo una Mesa Principal consolidando ítems y estado
+  const mergeTables = (primaryTableId: string, secondaryTableIds: string[]) => {
+    const getBaseTableName = (tid: string) =>
+      tablesConfig.find(tc => tc.id === tid)?.numberName || tid;
+
+    setTables(prev => {
+      const primaryTbl = prev.find(t => t.tableId === primaryTableId);
+      if (!primaryTbl || primaryTbl.mergedParentId || primaryTableId.startsWith('llevar')) {
+        return prev;
+      }
+
+      const validSecondaryIds = secondaryTableIds.filter(id => {
+        if (!id || id === primaryTableId || id.startsWith('llevar')) return false;
+        const tbl = prev.find(t => t.tableId === id);
+        return Boolean(tbl && !tbl.mergedParentId);
+      });
+
+      if (validSecondaryIds.length === 0) return prev;
+
+      const allChildrenSet = new Set<string>(primaryTbl.mergedChildren || []);
+      const sourceTablesToConsolidate: TableOrder[] = [primaryTbl];
+
+      validSecondaryIds.forEach(secId => {
+        const secTbl = prev.find(t => t.tableId === secId);
+        if (!secTbl) return;
+        allChildrenSet.add(secId);
+        (secTbl.mergedChildren || []).forEach(nestedId => {
+          if (nestedId !== primaryTableId) allChildrenSet.add(nestedId);
+        });
+        sourceTablesToConsolidate.push(secTbl);
+      });
+
+      const allChildren = Array.from(allChildrenSet).filter(id => id !== primaryTableId);
+      const consolidatedItems = sourceTablesToConsolidate.flatMap(t => t.items || []);
+
+      // Consolidar descartables manuales sumando cantidades por insumo
+      const manualMap = new Map<string, ManualDisposable>();
+      sourceTablesToConsolidate.forEach(t => {
+        (t.manualDisposables || []).forEach(m => {
+          const existing = manualMap.get(m.ingredientId);
+          if (existing) {
+            manualMap.set(m.ingredientId, {
+              ...existing,
+              quantity: existing.quantity + m.quantity
+            });
+          } else {
+            manualMap.set(m.ingredientId, { ...m });
+          }
+        });
+      });
+      const consolidatedManuals = Array.from(manualMap.values());
+
+      const enableDisp = sourceTablesToConsolidate.some(t => t.enableDisposables);
+      const itemsTotal = consolidatedItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
+      const manualsTotal = consolidatedManuals.reduce((acc, curr) => acc + curr.quantity * curr.unitPrice, 0);
+      const autoDispCharge = computeTableDisposablesCharge(consolidatedItems, enableDisp);
+      const grandTotal = Number((itemsTotal + manualsTotal + autoDispCharge).toFixed(2));
+
+      const customerName =
+        sourceTablesToConsolidate.map(t => (t.customerName || '').trim()).find(Boolean) || '';
+
+      const kitchenTimes = sourceTablesToConsolidate
+        .map(t => t.sentToKitchenAt)
+        .filter((d): d is string => Boolean(d))
+        .sort();
+      const earliestSentAt = kitchenTimes[0];
+
+      let nextStatus: TableStatus = 'libre';
+      if (consolidatedItems.length > 0 || consolidatedManuals.length > 0) {
+        const hasInPrep = consolidatedItems.some(i => i.kitchenStatus === 'en_preparacion');
+        const allDelivered =
+          consolidatedItems.length > 0 && consolidatedItems.every(i => i.kitchenStatus === 'entregado');
+        if (hasInPrep) {
+          nextStatus = 'en_preparacion';
+        } else if (allDelivered) {
+          nextStatus = 'por_cobrar';
+        } else {
+          nextStatus = 'en_toma';
+        }
+      }
+
+      const mergedTitle = [
+        getBaseTableName(primaryTableId),
+        ...allChildren.map(cid => getBaseTableName(cid))
+      ].join(' + ');
+
+      const nextTables = prev.map(tbl => {
+        if (tbl.tableId === primaryTableId) {
+          return {
+            ...tbl,
+            tableName: mergedTitle,
+            status: nextStatus,
+            items: consolidatedItems,
+            manualDisposables: consolidatedManuals,
+            enableDisposables: enableDisp,
+            customerName,
+            sentToKitchenAt: nextStatus === 'en_preparacion' ? (earliestSentAt || new Date().toISOString()) : earliestSentAt,
+            total: grandTotal,
+            mergedParentId: undefined,
+            mergedChildren: allChildren
+          };
+        }
+        if (allChildrenSet.has(tbl.tableId)) {
+          return {
+            ...tbl,
+            tableName: getBaseTableName(tbl.tableId),
+            status: 'libre' as TableStatus,
+            items: [],
+            manualDisposables: [],
+            customerName: '',
+            total: 0,
+            sentToKitchenAt: undefined,
+            mergedParentId: primaryTableId,
+            mergedChildren: []
+          };
+        }
+        return tbl;
+      });
+
+      persistSafe(saveTables(nextTables), 'sincronizar datos con SQLite');
+      return nextTables;
+    });
+
+    setActiveTableId(primaryTableId);
+  };
+
+  // Separar manualmente un grupo de mesas unidas (la principal conserva sus ítems)
+  const unmergeTable = (primaryTableId: string) => {
+    const getBaseTableName = (tid: string) =>
+      tablesConfig.find(tc => tc.id === tid)?.numberName || tid;
+
+    setTables(prev => {
+      const primary = prev.find(t => t.tableId === primaryTableId);
+      const childIdsSet = new Set<string>(primary?.mergedChildren || []);
+      prev.forEach(tbl => {
+        if (tbl.mergedParentId === primaryTableId) {
+          childIdsSet.add(tbl.tableId);
+        }
+      });
+
+      const nextTables = prev.map(tbl => {
+        if (tbl.tableId === primaryTableId) {
+          return {
+            ...tbl,
+            tableName: getBaseTableName(primaryTableId),
+            mergedParentId: undefined,
+            mergedChildren: []
+          };
+        }
+        if (childIdsSet.has(tbl.tableId)) {
+          return {
+            ...tbl,
+            tableName: getBaseTableName(tbl.tableId),
+            status: 'libre' as TableStatus,
+            items: [],
+            manualDisposables: [],
+            customerName: '',
+            total: 0,
+            sentToKitchenAt: undefined,
+            mergedParentId: undefined,
+            mergedChildren: []
+          };
+        }
+        return tbl;
+      });
+
+      persistSafe(saveTables(nextTables), 'sincronizar datos con SQLite');
       return nextTables;
     });
   };
@@ -1196,7 +1680,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setTables(prev => {
       const next = [...prev, newTable];
-      saveTables(next).catch(() => {});
+      persistSafe(saveTables(next), 'sincronizar datos con SQLite');
       return next;
     });
     setActiveTableId(newId);
@@ -1214,7 +1698,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // KDS: Comandas en preparación
   const kdsOrders = tables.filter(t => t.status === 'en_preparacion' && t.items.length > 0);
 
+  const pushRecallSnapshot = (tbl: TableOrder) => {
+    setKdsRecallHistory(prevHist =>
+      [
+        {
+          tableId: tbl.tableId,
+          previousItems: tbl.items.map(it => ({ ...it })),
+          previousStatus: tbl.status
+        },
+        ...prevHist
+      ].slice(0, 5)
+    );
+  };
+
   const markKdsItemsReady = (tableId: string) => {
+    const existing = tables.find(t => t.tableId === tableId);
+    if (existing) pushRecallSnapshot(existing);
+
     setTables(prev => {
       const updatedTables = prev.map(tbl => {
         if (tbl.tableId === tableId) {
@@ -1231,9 +1731,287 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return tbl;
       });
 
-      saveTables(updatedTables).catch(() => {});
+      const updatedOne = updatedTables.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'despachar comanda KDS');
+      }
       return updatedTables;
     });
+  };
+
+  const markSingleKdsItemReady = (tableId: string, itemId: string) => {
+    const existing = tables.find(t => t.tableId === tableId);
+    if (existing) pushRecallSnapshot(existing);
+
+    setTables(prev => {
+      const updatedTables = prev.map(tbl => {
+        if (tbl.tableId !== tableId) return tbl;
+        const updatedItems: OrderItem[] = tbl.items.map(item =>
+          item.id === itemId ? { ...item, kitchenStatus: 'entregado' as const } : item
+        );
+        const stillPending = updatedItems.some(it => it.kitchenStatus !== 'entregado');
+        return {
+          ...tbl,
+          items: updatedItems,
+          status: stillPending ? ('en_preparacion' as const) : ('por_cobrar' as const)
+        };
+      });
+
+      const updatedOne = updatedTables.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'despachar ítem en KDS');
+      }
+      return updatedTables;
+    });
+  };
+
+  const recallLastKdsDispatch = () => {
+    if (kdsRecallHistory.length === 0) return;
+    const [latest, ...rest] = kdsRecallHistory;
+    setKdsRecallHistory(rest);
+
+    setTables(prev => {
+      const updatedTables = prev.map(tbl =>
+        tbl.tableId === latest.tableId
+          ? {
+              ...tbl,
+              items: latest.previousItems,
+              status: latest.previousStatus === 'libre' ? ('en_preparacion' as TableStatus) : latest.previousStatus
+            }
+          : tbl
+      );
+      const updatedOne = updatedTables.find(t => t.tableId === latest.tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'recuperar comanda en KDS');
+      }
+      return updatedTables;
+    });
+  };
+
+  // Anular ítems o vaciar mesa con registro opcional de merma en Kárdex cuando ya entraron a barra
+  const voidTableItemsWithReason = (
+    tableId: string,
+    itemIds: string[] | 'all',
+    reason: string,
+    registerAsWaste: boolean
+  ) => {
+    const targetTable = tables.find(t => t.tableId === tableId);
+    if (!targetTable) return;
+
+    const allProducts = menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products));
+    const voidedItems =
+      itemIds === 'all'
+        ? targetTable.items
+        : targetTable.items.filter(it => itemIds.includes(it.id));
+
+    if (registerAsWaste) {
+      const sentItems = voidedItems.filter(
+        it => it.kitchenStatus === 'en_preparacion' || it.kitchenStatus === 'entregado'
+      );
+      if (sentItems.length > 0) {
+        deductInventoryWithFifo(sentItems, targetTable.enableDisposables);
+        sentItems.forEach((it, idx) => {
+          const { unitCost } = resolveItemConsumptionAndCost(
+            it,
+            targetTable.enableDisposables,
+            ingredients,
+            allProducts
+          );
+          const costLost = Number((unitCost * it.quantity).toFixed(2));
+          const wasteEntry: WasteRecord = {
+            id: `waste-void-${Date.now()}-${idx}`,
+            ingredientId: it.productId,
+            ingredientName: `[Anulado] ${it.name}`,
+            quantity: it.quantity,
+            unit: 'und',
+            reason: 'error_preparacion',
+            costLost,
+            date: new Date().toISOString().split('T')[0],
+            notes: `Anulación POS (${targetTable.tableName}): ${reason || 'Sin motivo especificado'}`
+          };
+          setWastes(prev => [wasteEntry, ...prev]);
+          persistSafe(saveWaste(wasteEntry), 'registrar merma por anulación');
+        });
+      }
+    }
+
+    if (itemIds === 'all') {
+      cancelTable(tableId);
+      return;
+    }
+
+    const removeSet = new Set(itemIds);
+    const remainingItems = targetTable.items.filter(it => !removeSet.has(it.id));
+    if (remainingItems.length === 0 && (targetTable.manualDisposables || []).length === 0) {
+      cancelTable(tableId);
+      return;
+    }
+    updateTableItems(
+      tableId,
+      remainingItems,
+      targetTable.enableDisposables,
+      targetTable.customerName,
+      targetTable.manualDisposables
+    );
+  };
+
+  // Trasladar cuenta abierta hacia otra mesa libre
+  const transferTable = (fromTableId: string, toTableId: string) => {
+    if (!fromTableId || !toTableId || fromTableId === toTableId) return;
+    const getBaseTableName = (tid: string) =>
+      tablesConfig.find(tc => tc.id === tid)?.numberName || tid;
+
+    setTables(prev => {
+      const fromTbl = prev.find(t => t.tableId === fromTableId);
+      const toTbl = prev.find(t => t.tableId === toTableId);
+      if (!fromTbl || !toTbl) return prev;
+      if (fromTbl.mergedParentId || toTbl.mergedParentId) return prev;
+      if (toTbl.status !== 'libre' || toTbl.items.length > 0) return prev;
+
+      const childIdsSet = new Set<string>(fromTbl.mergedChildren || []);
+      const nextTables = prev.map(tbl => {
+        if (tbl.tableId === toTableId) {
+          return {
+            ...tbl,
+            tableName: getBaseTableName(toTableId),
+            status: fromTbl.status,
+            orderId: fromTbl.orderId,
+            items: fromTbl.items,
+            customerName: fromTbl.customerName,
+            enableDisposables: fromTbl.enableDisposables,
+            manualDisposables: fromTbl.manualDisposables,
+            sentToKitchenAt: fromTbl.sentToKitchenAt,
+            total: fromTbl.total,
+            mergedParentId: undefined,
+            mergedChildren: []
+          };
+        }
+        if (tbl.tableId === fromTableId || childIdsSet.has(tbl.tableId)) {
+          return {
+            ...tbl,
+            tableName: getBaseTableName(tbl.tableId),
+            status: 'libre' as TableStatus,
+            orderId: undefined,
+            items: [],
+            manualDisposables: [],
+            customerName: '',
+            total: 0,
+            sentToKitchenAt: undefined,
+            mergedParentId: undefined,
+            mergedChildren: []
+          };
+        }
+        return tbl;
+      });
+      persistSafe(saveTables(nextTables), 'cambiar de mesa en SQLite');
+      return nextTables;
+    });
+    setActiveTableId(toTableId);
+  };
+
+  // Activar o pausar producto rápidamente (Modo 86 / Agotado hoy)
+  const toggleProductActive = (productId: string) => {
+    setMenuConfig(prev => {
+      const next: MenuConfig = {
+        ...prev,
+        lines: prev.lines.map(line => ({
+          ...line,
+          categories: line.categories.map(cat => ({
+            ...cat,
+            products: cat.products.map(p =>
+              p.id === productId ? { ...p, isActive: p.isActive === false ? true : false } : p
+            )
+          }))
+        }))
+      };
+      persistSafe(saveMenuConfig(next), 'actualizar disponibilidad de carta');
+      return next;
+    });
+  };
+
+  // Gestión de Caja y Arqueo Z
+  const openCashShift = (openingCash: number, openedBy?: string) => {
+    if (cashShifts.some(s => s.status === 'abierto')) return;
+    const newShift: CashShift = {
+      id: `shift-${Date.now()}`,
+      openedAt: new Date().toISOString(),
+      openedBy: openedBy?.trim() || currentUser?.name || 'Cajero Turno',
+      openingCash: Number((Number(openingCash) || 0).toFixed(2)),
+      movements: [],
+      status: 'abierto'
+    };
+    setCashShifts(prev => [newShift, ...prev]);
+    persistSafe(saveCashShiftApi(newShift), 'abrir turno de caja');
+  };
+
+  const addCashMovement = (type: 'egreso' | 'ingreso', amount: number, reason: string) => {
+    const active = cashShifts.find(s => s.status === 'abierto');
+    if (!active || amount <= 0 || !reason.trim()) return;
+    const newMov: CashMovement = {
+      id: `mov-${Date.now()}`,
+      type,
+      amount: Number(amount.toFixed(2)),
+      reason: reason.trim(),
+      createdAt: new Date().toISOString(),
+      createdBy: currentUser?.name || 'Cajero'
+    };
+    const updatedShift: CashShift = {
+      ...active,
+      movements: [newMov, ...(active.movements || [])]
+    };
+    setCashShifts(prev => prev.map(s => (s.id === active.id ? updatedShift : s)));
+    persistSafe(saveCashShiftApi(updatedShift), 'registrar movimiento de caja');
+  };
+
+  const closeCashShift = (countedCash: number, notes?: string): CashShift | null => {
+    const active = cashShifts.find(s => s.status === 'abierto');
+    if (!active) return null;
+
+    const shiftOrders = orders.filter(
+      o => o.status !== 'anulado' && (o.cashShiftId === active.id || o.createdAt >= active.openedAt)
+    );
+    let salesCash = 0;
+    let salesYapePlin = 0;
+    let salesTarjeta = 0;
+
+    shiftOrders.forEach(o => {
+      if (o.paymentMethod === 'mixto' && o.paymentBreakdown) {
+        salesCash += Number(o.paymentBreakdown.efectivo) || 0;
+        salesYapePlin += Number(o.paymentBreakdown.yape_plin) || 0;
+        salesTarjeta += Number(o.paymentBreakdown.tarjeta) || 0;
+      } else if (o.paymentMethod === 'efectivo') {
+        salesCash += o.total;
+      } else if (o.paymentMethod === 'yape_plin') {
+        salesYapePlin += o.total;
+      } else if (o.paymentMethod === 'tarjeta') {
+        salesTarjeta += o.total;
+      }
+    });
+
+    const netMovements = (active.movements || []).reduce(
+      (acc, m) => (m.type === 'ingreso' ? acc + m.amount : acc - m.amount),
+      0
+    );
+    const expectedCash = Number((active.openingCash + salesCash + netMovements).toFixed(2));
+    const counted = Number((Number(countedCash) || 0).toFixed(2));
+    const difference = Number((counted - expectedCash).toFixed(2));
+
+    const closedShift: CashShift = {
+      ...active,
+      closedAt: new Date().toISOString(),
+      closedBy: currentUser?.name || active.openedBy,
+      expectedCash,
+      expectedYapePlin: Number(salesYapePlin.toFixed(2)),
+      expectedTarjeta: Number(salesTarjeta.toFixed(2)),
+      countedCash: counted,
+      difference,
+      notes: notes?.trim() || undefined,
+      status: 'cerrado'
+    };
+
+    setCashShifts(prev => prev.map(s => (s.id === active.id ? closedShift : s)));
+    persistSafe(saveCashShiftApi(closedShift), 'cerrar turno de caja');
+    return closedShift;
   };
 
   // Crear orden directa desde POS
@@ -1295,11 +2073,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         }
       });
-      saveIngredients(updated).catch(() => {});
+      persistSafe(saveIngredients(updated), 'sincronizar datos con SQLite');
       return updated;
     });
 
     setDetailedInvoices(prev => [invoice, ...prev]);
+    persistSafe(saveInvoice(invoice), 'guardar factura de compra');
   };
 
   // Compras Rápidas Móvil (Unificada en detailedInvoices)
@@ -1344,7 +2123,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       documentType: 'Boleta',
       series: 'BOL-MÓVIL',
       number: nextCode,
-      local: 'Sabor & Fruta - Carabayllo',
+      local: companyConfig.tradeName || 'Local Principal',
       supplier: (purchaseData.supplier || 'MERCADO MAYORISTA').toUpperCase(),
       paymentType: 'Contado',
       currency: 'PEN',
@@ -1391,7 +2170,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           lastUpdated: new Date().toISOString()
         };
       }
-      saveIngredients(updated).catch(() => {});
+      persistSafe(saveIngredients(updated), 'sincronizar datos con SQLite');
       return updated;
     });
     setBatches(prev => [newBatch, ...prev]);
@@ -1410,7 +2189,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return ing;
       });
-      saveIngredients(updated).catch(() => {});
+      persistSafe(saveIngredients(updated), 'sincronizar datos con SQLite');
       return updated;
     });
 
@@ -1420,6 +2199,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       costLost: Number(costLost.toFixed(2)) || (targetIng ? Number((wasteData.quantity * targetIng.costPerUnit).toFixed(2)) : 0)
     };
     setWastes(prev => [newWaste, ...prev]);
+    persistSafe(saveWaste(newWaste), 'registrar merma');
   };
 
   // Gestión de Proveedores
@@ -1434,7 +2214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setSuppliers(prev => {
       const next = [...prev, newSupplier];
-      saveSuppliers(next).catch(() => {});
+      persistSafe(saveSuppliers(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1442,7 +2222,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateSupplier = (updated: Supplier) => {
     setSuppliers(prev => {
       const next = prev.map(s => (s.id === updated.id ? updated : s));
-      saveSuppliers(next).catch(() => {});
+      persistSafe(saveSuppliers(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1454,19 +2234,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `combo-${Date.now()}`,
       createdAt: new Date().toISOString()
     };
-    setCombos(prev => [newCombo, ...prev]);
+    setCombos(prev => {
+      const next = [newCombo, ...prev];
+      persistSafe(saveCombos(next), 'guardar combo');
+      return next;
+    });
   };
 
   const updateCombo = (updated: Combo) => {
-    setCombos(prev => prev.map(c => (c.id === updated.id ? updated : c)));
+    setCombos(prev => {
+      const next = prev.map(c => (c.id === updated.id ? updated : c));
+      persistSafe(saveCombos(next), 'actualizar combo');
+      return next;
+    });
   };
 
   const deleteCombo = (id: string) => {
-    setCombos(prev => prev.filter(c => c.id !== id));
+    setCombos(prev => {
+      const next = prev.filter(c => c.id !== id);
+      persistSafe(saveCombos(next), 'eliminar combo');
+      return next;
+    });
   };
 
   const toggleComboActive = (id: string) => {
-    setCombos(prev => prev.map(c => (c.id === id ? { ...c, isActive: !c.isActive } : c)));
+    setCombos(prev => {
+      const next = prev.map(c => (c.id === id ? { ...c, isActive: !c.isActive } : c));
+      persistSafe(saveCombos(next), 'cambiar estado de combo');
+      return next;
+    });
   };
 
   // KDS: Decisión Operativa de Insumo vs Pulpa de Rescate (Global o por Fruta)
@@ -1498,7 +2294,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return tbl;
       });
-      saveTables(next).catch(() => {});
+      const updatedOne = next.find(t => t.tableId === tableId);
+      if (updatedOne) {
+        persistSafe(patchTable(updatedOne), 'actualizar fuente de fruta en KDS');
+      }
       return next;
     });
   };
@@ -1507,7 +2306,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateCompanyConfig = (updated: Partial<CompanyConfig>) => {
     setCompanyConfig(prev => {
       const next = { ...prev, ...updated };
-      saveCompanyConfig(next).catch(() => {});
+      persistSafe(saveCompanyConfig(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1521,7 +2320,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setPurchaseOrders(prev => {
       const next = [newPo, ...prev];
-      savePurchaseOrders(next).catch(() => {});
+      persistSafe(savePurchaseOrders(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1533,7 +2332,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ) => {
     setPurchaseOrders(prev => {
       const next = prev.map(p => p.id === poId ? { ...p, status, ...extraUpdates } : p);
-      savePurchaseOrders(next).catch(() => {});
+      persistSafe(savePurchaseOrders(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1555,7 +2354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         itemType: ing?.itemType || 'insumo',
         presentation: item.unit === 'kg' ? 'KILOS' : item.unit === 'L' ? 'LITROS' : 'UNIDADES',
         quantity: item.quantity,
-        warehouse: 'Almacén Principal Carabayllo',
+        warehouse: 'Almacén Principal',
         isTaxAffected: (ing?.isTaxAffected ?? false),
         unitValue: item.unitPrice,
         costVariationPercent: 0,
@@ -1594,7 +2393,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setPurchaseOrders(prev => {
       const next = prev.map(p => p.id === poId ? { ...p, status: 'recibida' as const, convertedToInvoiceId: invoiceId } : p);
-      savePurchaseOrders(next).catch(() => {});
+      persistSafe(savePurchaseOrders(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1607,7 +2406,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setToppingsMaster(prev => {
       const next = [...prev, newTop];
-      saveToppingsMaster(next).catch(() => {});
+      persistSafe(saveToppingsMaster(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1615,7 +2414,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateToppingMaster = (updated: ToppingMaster) => {
     setToppingsMaster(prev => {
       const next = prev.map(t => t.id === updated.id ? updated : t);
-      saveToppingsMaster(next).catch(() => {});
+      persistSafe(saveToppingsMaster(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1623,7 +2422,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteToppingMaster = (id: string) => {
     setToppingsMaster(prev => {
       const next = prev.filter(t => t.id !== id);
-      saveToppingsMaster(next).catch(() => {});
+      persistSafe(saveToppingsMaster(next), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1634,41 +2433,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newConfig: TableConfig = { ...tblData, id: newId };
     setTablesConfig(prev => {
       const next = [...prev, newConfig];
-      saveTablesConfig(next).catch(() => {});
+      persistSafe(saveTablesConfig(next), 'sincronizar configuración de mesas');
       return next;
     });
-    setTables(prev => [
-      ...prev,
-      {
-        tableId: newId,
-        tableName: tblData.numberName,
-        status: 'libre',
-        items: [],
-        enableDisposables: tblData.zone === 'llevar',
-        manualDisposables: [],
-        total: 0
-      }
-    ]);
+    setTables(prev => {
+      const next = [
+        ...prev,
+        {
+          tableId: newId,
+          tableName: tblData.numberName,
+          status: 'libre' as TableStatus,
+          items: [],
+          enableDisposables: tblData.zone === 'llevar',
+          manualDisposables: [],
+          total: 0
+        }
+      ];
+      persistSafe(saveTables(next), 'sincronizar mesas en SQLite');
+      return next;
+    });
   };
 
   const updateTableConfig = (tbl: TableConfig) => {
     setTablesConfig(prev => {
       const next = prev.map(t => t.id === tbl.id ? tbl : t);
-      saveTablesConfig(next).catch(() => {});
+      persistSafe(saveTablesConfig(next), 'sincronizar configuración de mesas');
       return next;
     });
-    setTables(prev =>
-      prev.map(t => t.tableId === tbl.id ? { ...t, tableName: tbl.numberName } : t)
-    );
+    setTables(prev => {
+      const next = prev.map(t => t.tableId === tbl.id ? { ...t, tableName: tbl.numberName } : t);
+      persistSafe(saveTables(next), 'sincronizar mesas en SQLite');
+      return next;
+    });
   };
 
   const deleteTableConfig = (id: string) => {
     setTablesConfig(prev => {
       const next = prev.filter(t => t.id !== id);
-      saveTablesConfig(next).catch(() => {});
+      persistSafe(saveTablesConfig(next), 'sincronizar configuración de mesas');
       return next;
     });
-    setTables(prev => prev.filter(t => t.tableId !== id));
+    setTables(prev => {
+      const next = prev.filter(t => t.tableId !== id);
+      persistSafe(saveTables(next), 'sincronizar mesas en SQLite');
+      return next;
+    });
   };
 
   // 15. Órdenes de Producción (Preparar Recetas / Subrecetas)
@@ -1710,7 +2519,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       });
 
-      saveIngredients(updated).catch(() => {});
+      persistSafe(saveIngredients(updated), 'sincronizar datos con SQLite');
       return updated;
     });
 
@@ -1732,7 +2541,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 4. Guardar orden de producción
     setProductionOrders(prev => {
       const next = [op, ...prev];
-      saveProductionOrder(op).catch(() => {});
+      persistSafe(saveProductionOrder(op), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1741,7 +2550,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setProductionOrders(prev => {
       const next = prev.map(p => p.id === id ? { ...p, status } : p);
       const updatedOp = next.find(p => p.id === id);
-      if (updatedOp) saveProductionOrder(updatedOp).catch(() => {});
+      if (updatedOp) persistSafe(saveProductionOrder(updatedOp), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1749,7 +2558,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteProductionOrder = (id: string) => {
     setProductionOrders(prev => {
       const next = prev.filter(p => p.id !== id);
-      deleteProductionOrderApi(id).catch(() => {});
+      persistSafe(deleteProductionOrderApi(id), 'sincronizar datos con SQLite');
       return next;
     });
   };
@@ -1802,11 +2611,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeManualDisposableFromTable,
         sendTableToKitchen,
         checkoutAndCloseTable,
+        voidTableItemsWithReason,
+        transferTable,
+        toggleProductActive,
         cancelTable,
         addTakeoutTable,
         removeTakeoutTable,
+        mergeTables,
+        unmergeTable,
         kdsOrders,
         markKdsItemsReady,
+        markSingleKdsItemReady,
+        recallLastKdsDispatch,
+        kdsRecallCount: kdsRecallHistory.length,
         orders,
         createOrder,
         detailedInvoices,
@@ -1851,7 +2668,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         disposablesRevenueToday,
         isInitialLoading,
         syncError,
-        retrySync
+        saveError,
+        dismissSaveError,
+        retrySync,
+        authChecking,
+        authRequirePin,
+        currentUser,
+        loginWithPin,
+        logout,
+        setRequireAuthConfig,
+        cashShifts,
+        activeCashShift,
+        openCashShift,
+        addCashMovement,
+        closeCashShift
       }}
     >
       {children}

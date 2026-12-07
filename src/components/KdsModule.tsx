@@ -1,22 +1,210 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Clock,
   Check,
-  AlertTriangle,
   Flame,
-  Snowflake,
-  PackageCheck,
-  CheckCircle2
+  CheckCircle2,
+  Bell,
+  BellOff,
+  RotateCcw
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { OrderItem } from '../types';
+import type { MeasurementUnit, OrderItem } from '../types';
 import { ColorFigure } from './ui/ColorFigure';
 import { SodaIcon } from './ui/SodaIcons';
 import type { BlenderTimerData } from '../lib/colorfigures/figures';
 
+const playKdsChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [660, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.12);
+      gain.gain.setValueAtTime(0.08, now + i * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.12);
+      osc.stop(now + i * 0.12 + 0.2);
+    });
+  } catch {
+    // ignore audio autoplay restrictions
+  }
+};
+
+const formatBarMeasure = (qty: number, unit: MeasurementUnit): string => {
+  if (unit === 'kg') {
+    if (qty < 1) return `${Math.round(qty * 1000)}g`;
+    return `${Number(qty.toFixed(2))}kg`;
+  }
+  if (unit === 'L') {
+    if (qty < 1) return `${Math.round(qty * 1000)}ml`;
+    return `${Number(qty.toFixed(2))}L`;
+  }
+  return `${Number(qty.toFixed(2))} und`;
+};
+
+const shortBarName = (fullName: string): string => {
+  const lower = fullName.toLowerCase();
+  if (lower.includes('papaya')) return 'Papaya';
+  if (lower.includes('fresa')) return 'Fresas';
+  if (lower.includes('piña') || lower.includes('pina')) return 'Piña';
+  if (lower.includes('plátano') || lower.includes('platano')) return 'Plátano';
+  if (lower.includes('mango')) return 'Mango';
+  if (lower.includes('maracuyá') || lower.includes('maracuya')) return 'Maracuyá';
+  if (lower.includes('lúcuma') || lower.includes('lucuma')) return 'Lúcuma';
+  if (lower.includes('azúcar') || lower.includes('azucar')) return 'Azúcar';
+  if (lower.includes('leche deslact')) return 'Leche Deslact.';
+  if (lower.includes('leche fresca') || lower.includes('leche entera')) return 'Leche Entera';
+  if (lower.includes('leche evaporada')) return 'Leche Evap.';
+  if (lower.includes('huevo')) return 'Huevos';
+  if (lower.includes('mantequilla')) return 'Mantequilla';
+  if (lower.includes('fudge')) return 'Fudge';
+  if (lower.includes('chantilly')) return 'Chantilly';
+  if (lower.includes('mix batido') && lower.includes('waffle')) return 'Mix Waffles';
+  if (lower.includes('queso edam')) return 'Queso Edam';
+  if (lower.includes('jamón') || lower.includes('jamon')) return 'Jamón';
+  if (lower.includes('pechuga pollo') || lower.includes('pollo')) return 'Pollo';
+  if (lower.includes('mayonesa')) return 'Mayonesa';
+  if (lower.includes('algarrobina')) return 'Algarrobina';
+  if (lower.includes('cedron') || lower.includes('cedrón')) return 'Cedrón';
+  if (lower.includes('hielo')) return 'Hielo';
+  const words = fullName.replace(/\(.*?\)/g, '').trim().split(/\s+/);
+  return words.slice(0, 2).join(' ');
+};
+
+const getBarEmoji = (ingId: string, ingName: string, customIcon?: string): string => {
+  if (customIcon) return customIcon;
+  const s = `${ingId} ${ingName}`.toLowerCase();
+  if (s.includes('papaya')) return '🍈';
+  if (s.includes('fresa')) return '🍓';
+  if (s.includes('piña') || s.includes('pina')) return '🍍';
+  if (s.includes('plátano') || s.includes('platano')) return '🍌';
+  if (s.includes('mango')) return '🥭';
+  if (s.includes('maracuy')) return '💛';
+  if (s.includes('lucuma') || s.includes('lúcuma')) return '🟠';
+  if (s.includes('azucar') || s.includes('azúcar')) return '🍚';
+  if (s.includes('leche')) return '🥛';
+  if (s.includes('fudge') || s.includes('chocolate') || s.includes('moka')) return '🍫';
+  if (s.includes('huevo')) return '🥚';
+  if (s.includes('mantequilla')) return '🧈';
+  if (s.includes('queso')) return '🧀';
+  if (s.includes('jamon') || s.includes('jamón') || s.includes('pollo')) return '🍗';
+  if (s.includes('mayonesa')) return '🥫';
+  if (s.includes('waffle')) return '🧇';
+  if (s.includes('helado')) return '🍨';
+  if (s.includes('pan')) return '🥖';
+  if (s.includes('hielo')) return '🧊';
+  return '🥄';
+};
+
 export const KdsModule: React.FC = () => {
-  const { kdsOrders, markKdsItemsReady, themeMode, brandHex, updateItemSourceType, ingredients } = useApp();
+  const {
+    kdsOrders,
+    markKdsItemsReady,
+    markSingleKdsItemReady,
+    recallLastKdsDispatch,
+    kdsRecallCount,
+    themeMode,
+    brandHex,
+    updateItemSourceType,
+    ingredients,
+    menuConfig,
+    toppingsMaster
+  } = useApp();
   const [currentTime, setCurrentTime] = useState<number>(Date.now());
+  const [stationFilter, setStationFilter] = useState<'all' | 'fria' | 'caliente'>('all');
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gastro_kds_sound') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [showBarRecipe, setShowBarRecipe] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gastro_kds_show_recipe') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleSound = () => {
+    setSoundEnabled(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('gastro_kds_sound', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      if (next) playKdsChime();
+      return next;
+    });
+  };
+
+  const toggleBarRecipe = () => {
+    setShowBarRecipe(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('gastro_kds_show_recipe', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const productStationMap = useMemo(() => {
+    const map = new Map<string, 'fria' | 'caliente'>();
+    menuConfig.lines.forEach(line => {
+      const lid = `${line.id} ${line.name}`.toLowerCase();
+      const station: 'fria' | 'caliente' =
+        lid.includes('caliente') || lid.includes('cocina') || lid.includes('plancha') || lid.includes('sandwich') || lid.includes('waffle')
+          ? 'caliente'
+          : 'fria';
+      line.categories.forEach(cat => {
+        cat.products.forEach(p => {
+          map.set(p.id, station);
+        });
+      });
+    });
+    return map;
+  }, [menuConfig]);
+
+  const itemMatchesStation = (item: OrderItem): boolean => {
+    if (stationFilter === 'all') return true;
+    if (item.isCombo && item.comboItems) {
+      return item.comboItems.some(ci => (productStationMap.get(ci.productId) || 'fria') === stationFilter);
+    }
+    return (productStationMap.get(item.productId) || 'fria') === stationFilter;
+  };
+
+  const totalPendingItemsCount = useMemo(
+    () =>
+      kdsOrders.reduce(
+        (acc, ord) => acc + ord.items.filter(i => i.kitchenStatus !== 'entregado').length,
+        0
+      ),
+    [kdsOrders]
+  );
+
+  const prevPendingRef = useRef<number>(totalPendingItemsCount);
+  useEffect(() => {
+    if (soundEnabled && totalPendingItemsCount > prevPendingRef.current) {
+      playKdsChime();
+    }
+    prevPendingRef.current = totalPendingItemsCount;
+  }, [totalPendingItemsCount, soundEnabled]);
+
+  const allMenuProducts = useMemo(
+    () => menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products)),
+    [menuConfig]
+  );
 
   // Actualizar temporizador cada segundo
   React.useEffect(() => {
@@ -111,7 +299,10 @@ export const KdsModule: React.FC = () => {
 
       const pulpIng = matchedKey
         ? ingredients.find(i =>
-            i.category === 'pulpas_congeladas' &&
+            i.id !== freshIng.id &&
+            (i.category === 'pulpas_congeladas' ||
+              (i.itemType === 'subreceta' && i.name.toLowerCase().includes('pulpa')) ||
+              i.id.startsWith('ing-pulpa-')) &&
             (i.name.toLowerCase().includes(matchedKey) || i.id.toLowerCase().includes(matchedKey))
           )
         : undefined;
@@ -189,8 +380,85 @@ export const KdsModule: React.FC = () => {
           </h2>
         </div>
 
-        {/* Leyenda Semafórica */}
-        <div className="flex items-center gap-3 text-xs font-bold">
+        {/* Filtros de Estación + Recall + Sonido + Toggle Receta + Leyenda Semafórica */}
+        <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold">
+          <div className={`inline-flex items-center p-0.5 rounded-xl border ${
+            isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700'
+          }`}>
+            {[
+              { id: 'all' as const, label: 'Todas' },
+              { id: 'fria' as const, label: '🥤 Barra Fría' },
+              { id: 'caliente' as const, label: '🔥 Cocina' }
+            ].map(st => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setStationFilter(st.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
+                  stationFilter === st.id
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : isLight
+                    ? 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          {kdsRecallCount > 0 && (
+            <button
+              type="button"
+              onClick={recallLastKdsDispatch}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+                isLight
+                  ? 'bg-purple-50 hover:bg-purple-100 text-purple-900 border-purple-300'
+                  : 'bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border-purple-500/40'
+              }`}
+              title="Recuperar la última comanda marcada como lista"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Deshacer ({kdsRecallCount})</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleSound}
+            className={`px-2.5 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1 transition-all cursor-pointer ${
+              soundEnabled
+                ? isLight
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : isLight
+                ? 'bg-white text-slate-500 border-slate-300'
+                : 'bg-slate-900 text-slate-400 border-slate-700'
+            }`}
+            title="Activar o silenciar timbre cuando entra una nueva comanda"
+          >
+            {soundEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{soundEnabled ? 'Sonido ON' : 'Silencio'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleBarRecipe}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+              showBarRecipe
+                ? isLight
+                  ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-sm'
+                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                : isLight
+                ? 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200'
+            }`}
+            title="Mostrar u ocultar receta rápida por unidad en barra"
+          >
+            <span>📖</span>
+            <span>Receta Barra: {showBarRecipe ? 'ON' : 'OFF'}</span>
+          </button>
+
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-full bg-emerald-500"></span>
             <span className={isLight ? 'text-slate-700' : 'text-slate-400'}>&lt; 2 min (A tiempo)</span>
@@ -214,6 +482,7 @@ export const KdsModule: React.FC = () => {
             progress={0}
             brandHex={brandHex}
             hand={true}
+            fitKey="blender"
             data={{ elapsedSec: 0, status: 'idle', itemCount: 0, usesPulp: false } satisfies BlenderTimerData}
             className="w-40 h-32 mx-auto mb-2"
             ariaLabel="Licuadora de barra en espera"
@@ -225,7 +494,12 @@ export const KdsModule: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {kdsOrders.map(order => {
+          {kdsOrders
+            .filter(order => {
+              if (stationFilter === 'all') return true;
+              return order.items.some(i => i.kitchenStatus !== 'entregado' && itemMatchesStation(i));
+            })
+            .map(order => {
             const elapsed = getElapsedTimeSeconds(order.sentToKitchenAt);
             const isLate = elapsed > 180;
             const isWarning = elapsed > 120 && !isLate;
@@ -236,8 +510,10 @@ export const KdsModule: React.FC = () => {
               ? 'bg-amber-500 text-slate-950 font-black'
               : 'bg-emerald-600 text-white';
 
-            // Discriminación: Ítems pendientes (nuevos) vs Ítems ya entregados previamente
-            const pendingItems = order.items.filter(i => i.kitchenStatus !== 'entregado');
+            // Discriminación: Ítems pendientes (filtrados por estación) vs Ítems ya entregados previamente
+            const pendingItems = order.items.filter(
+              i => i.kitchenStatus !== 'entregado' && itemMatchesStation(i)
+            );
             const deliveredItems = order.items.filter(i => i.kitchenStatus === 'entregado');
             const anyPulpSelected = pendingItems.some(
               i =>
@@ -261,6 +537,7 @@ export const KdsModule: React.FC = () => {
                       time={elapsed}
                       brandHex={brandHex}
                       hand={themeMode === 'paper'}
+                      fitKey="blender"
                       data={{
                         elapsedSec: elapsed,
                         status: isLate ? 'late' : isWarning ? 'warning' : 'ok',
@@ -299,7 +576,7 @@ export const KdsModule: React.FC = () => {
                 </div>
 
                 {/* Contenido con discriminación de ítems */}
-                <div className="p-3.5 space-y-3 flex-1 overflow-y-auto max-h-72">
+                <div className="p-3.5 space-y-3 flex-1 overflow-y-auto max-h-[420px]">
                   
                   {/* SECCIÓN 1: NUEVOS ÍTEMS A PREPARAR (PENDIENTES) */}
                   {pendingItems.length > 0 ? (
@@ -326,11 +603,11 @@ export const KdsModule: React.FC = () => {
 
                         return (
                           <div key={item.id || idx} className="pl-1 border-l-2 border-orange-500 space-y-1">
-                            <div className="flex items-baseline justify-between gap-1">
+                            <div className="flex items-start justify-between gap-2">
                               <span className={`font-black text-sm flex items-center gap-1.5 ${
                                 isLight ? 'text-slate-900' : 'text-white'
                               }`}>
-                                <span className="w-5 h-5 rounded-md bg-orange-600 text-white flex items-center justify-center text-xs font-mono font-black">
+                                <span className="w-5 h-5 rounded-md bg-orange-600 text-white flex items-center justify-center text-xs font-mono font-black shrink-0">
                                   {item.quantity}x
                                 </span>
                                 <span>{item.name}</span>
@@ -342,7 +619,31 @@ export const KdsModule: React.FC = () => {
                                   </span>
                                 )}
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => markSingleKdsItemReady(order.tableId, item.id)}
+                                title="Marcar solo este ítem como despachado"
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 inline-flex items-center gap-1 transition-all cursor-pointer ${
+                                  isLight
+                                    ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-300'
+                                    : 'bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/30'
+                                }`}
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Listo</span>
+                              </button>
                             </div>
+
+                            {item.notes && (
+                              <div className="pl-6">
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                                  isLight ? 'bg-amber-100 text-amber-950 border-amber-300' : 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                                }`}>
+                                  <span>📝</span>
+                                  <span>{item.notes}</span>
+                                </span>
+                              </div>
+                            )}
 
                             {item.isCombo && item.comboItems && (
                               <div className="pl-6 mt-1 space-y-0.5">
@@ -383,18 +684,270 @@ export const KdsModule: React.FC = () => {
 
                             {item.selectedModifiers.length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-1 pl-6">
-                                {item.selectedModifiers.map(mod => (
-                                  <span
-                                    key={mod.id}
-                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                      isLight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                                    }`}
-                                  >
-                                    ★ {mod.label}
-                                  </span>
-                                ))}
+                                {item.selectedModifiers.map(mod => {
+                                  const masterTop = mod.toppingMasterId
+                                    ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
+                                    : undefined;
+                                  const isExc = mod.actionType === 'exclude' || masterTop?.actionType === 'exclude';
+                                  return (
+                                    <span
+                                      key={mod.id}
+                                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                        isExc
+                                          ? isLight
+                                            ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                            : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                          : isLight
+                                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                          : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                      }`}
+                                    >
+                                      {isExc ? `🚫 ${mod.label}` : `★ ${mod.label}`}
+                                    </span>
+                                  );
+                                })}
                               </div>
                             )}
+
+                            {/* RECETA SÚPER SENCILLA POR UNIDAD (ESTILO FRUTIX) */}
+                            {showBarRecipe && (() => {
+                              const menuProd = allMenuProducts.find(p => p.id === item.productId);
+                              const modLabelsLower = (item.selectedModifiers || []).map(m => m.label.toLowerCase());
+                              const hasSinAzucar =
+                                item.selectedModifiers?.some(m => m.id === 'mod-sin-azucar') ||
+                                modLabelsLower.some(l => l.includes('sin azucar') || l.includes('sin azúcar'));
+                              const hasSinMayonesa = modLabelsLower.some(l => l.includes('sin mayonesa'));
+                              const hasSinMantequilla = modLabelsLower.some(l => l.includes('sin mantequilla'));
+
+                              const excludedIngredientIds = new Set<string>();
+                              (item.selectedModifiers || []).forEach(mod => {
+                                const masterTop = mod.toppingMasterId
+                                  ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
+                                  : undefined;
+                                if (mod.actionType === 'exclude' || masterTop?.actionType === 'exclude') {
+                                  const excludedId = mod.ingredientId || masterTop?.ingredientId;
+                                  if (excludedId) excludedIngredientIds.add(excludedId);
+                                }
+                              });
+
+                              const mapPulpaForBom = (origId: string, origQty: number, origUnit: MeasurementUnit) => {
+                                const fruitSel = item.selectedFruitSources?.[origId];
+                                const usePulp = fruitSel !== undefined ? fruitSel === 'pulpa_rescate' : isPulp;
+                                if (!usePulp) return { id: origId, qty: origQty, unit: origUnit, isRescuePulp: false };
+                                if (origId === 'sub-mix-surtido-fresco' || origId.includes('surtid')) {
+                                  return { id: 'ing-pulpa-mixta', qty: 0.15, unit: 'kg' as MeasurementUnit, isRescuePulp: true };
+                                }
+                                if (origId === 'sub-porcion-mango-fresco' || origId.includes('mango')) {
+                                  return { id: 'ing-pulpa-mango', qty: 0.18, unit: 'kg' as MeasurementUnit, isRescuePulp: true };
+                                }
+                                if (origId === 'sub-porcion-fresa-limpia' || origId.includes('fresa')) {
+                                  return { id: 'ing-pulpa-fresa', qty: 0.15, unit: 'kg' as MeasurementUnit, isRescuePulp: true };
+                                }
+                                if (origId === 'sub-porcion-papaya-limpia' || origId.includes('papaya')) {
+                                  return { id: 'ing-pulpa-papaya', qty: 0.15, unit: 'kg' as MeasurementUnit, isRescuePulp: true };
+                                }
+                                if (origId === 'sub-porcion-pina-limpia' || origId.includes('pina') || origId.includes('piña')) {
+                                  return { id: 'ing-pulpa-pina', qty: 0.15, unit: 'kg' as MeasurementUnit, isRescuePulp: true };
+                                }
+                                return { id: origId, qty: origQty, unit: origUnit, isRescuePulp: false };
+                              };
+
+                              const renderRecipeUnitCard = (
+                                key: string,
+                                unitQty: number,
+                                bomList: typeof item.recipeBom,
+                                prepNote?: string,
+                                titlePrefix?: string,
+                                includeItemExtras?: boolean
+                              ) => {
+                                const edibleChips: Array<{
+                                  key: string;
+                                  emoji: string;
+                                  name: string;
+                                  fullName: string;
+                                  measure: string;
+                                  excluded?: boolean;
+                                  isPulp?: boolean;
+                                  isExtra?: boolean;
+                                }> = [];
+                                const disposableNames: string[] = [];
+
+                                (bomList || []).forEach((b, bIdx) => {
+                                  const resolved = mapPulpaForBom(b.ingredientId, b.quantity, b.unit);
+                                  const ing = ingredients.find(i => i.id === resolved.id) || ingredients.find(i => i.id === b.ingredientId);
+                                  const isDisp = b.isDisposable || ing?.itemType === 'descartable';
+                                  const fullName = ing?.name || b.ingredientId;
+                                  if (isDisp) {
+                                    disposableNames.push(`${b.quantity} ${shortBarName(fullName)}`);
+                                    return;
+                                  }
+
+                                  const nameLower = fullName.toLowerCase();
+                                  const isExcluded =
+                                    excludedIngredientIds.has(resolved.id) ||
+                                    excludedIngredientIds.has(b.ingredientId) ||
+                                    (hasSinAzucar && (resolved.id.includes('azucar') || nameLower.includes('azucar') || nameLower.includes('azúcar'))) ||
+                                    (hasSinMayonesa && (resolved.id.includes('mayonesa') || nameLower.includes('mayonesa'))) ||
+                                    (hasSinMantequilla && (resolved.id.includes('mantequilla') || nameLower.includes('mantequilla')));
+
+                                  edibleChips.push({
+                                    key: `${key}-bom-${bIdx}`,
+                                    emoji: resolved.isRescuePulp ? '❄️' : getBarEmoji(resolved.id, fullName, ing?.icon),
+                                    name: resolved.isRescuePulp ? `Pulpa ${shortBarName(fullName)}` : shortBarName(fullName),
+                                    fullName,
+                                    measure: formatBarMeasure(resolved.qty, resolved.unit),
+                                    excluded: isExcluded,
+                                    isPulp: resolved.isRescuePulp
+                                  });
+                                });
+
+                                if (includeItemExtras) {
+                                  (item.selectedSlots || []).forEach((slot, sIdx) => {
+                                    const ing = ingredients.find(i => i.id === slot.ingredientId);
+                                    edibleChips.push({
+                                      key: `${key}-slot-${sIdx}`,
+                                      emoji: getBarEmoji(slot.ingredientId, slot.ingredientName, ing?.icon),
+                                      name: shortBarName(slot.ingredientName),
+                                      fullName: `${slot.slotLabel}: ${slot.ingredientName}`,
+                                      measure: formatBarMeasure(slot.quantity, slot.unit),
+                                      isExtra: true
+                                    });
+                                  });
+
+                                  (item.selectedModifiers || []).forEach((mod, mIdx) => {
+                                    const masterTop = mod.toppingMasterId
+                                      ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
+                                      : undefined;
+                                    if (mod.actionType === 'exclude' || masterTop?.actionType === 'exclude') return;
+                                    const targetIngId = mod.selectedVariantIngredientId || mod.ingredientId;
+                                    if (!targetIngId || !mod.quantity || !mod.unit) return;
+                                    const ing = ingredients.find(i => i.id === targetIngId);
+                                    const rawLabel = ing?.name || mod.selectedVariantName || mod.label;
+                                    edibleChips.push({
+                                      key: `${key}-mod-${mIdx}`,
+                                      emoji: getBarEmoji(targetIngId, rawLabel, ing?.icon),
+                                      name: `+ ${shortBarName(rawLabel)}`,
+                                      fullName: mod.label,
+                                      measure: formatBarMeasure(mod.quantity, mod.unit),
+                                      isExtra: true
+                                    });
+                                  });
+                                }
+
+                                if (edibleChips.length === 0 && !prepNote && disposableNames.length === 0) {
+                                  return null;
+                                }
+
+                                return (
+                                  <div
+                                    key={key}
+                                    className={`ml-5 mt-1.5 rounded-2xl border p-2.5 space-y-1.5 ${
+                                      isLight
+                                        ? 'bg-amber-50/75 border-amber-300/80 text-slate-900'
+                                        : 'bg-slate-950/75 border-slate-700/80 text-slate-100'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <span className={`text-[10px] font-black uppercase tracking-wider ${
+                                        isLight ? 'text-amber-900' : 'text-amber-300'
+                                      }`}>
+                                        {titlePrefix ? `${titlePrefix} · ` : ''}
+                                        {unitQty > 1 ? 'Receta x unidad' : 'Receta (1 und)'}
+                                      </span>
+                                      {unitQty > 1 && (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-orange-600 text-white shadow-sm">
+                                          ×{unitQty} iguales
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {edibleChips.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {edibleChips.map(chip => (
+                                          <span
+                                            key={chip.key}
+                                            title={chip.fullName}
+                                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-extrabold border ${
+                                              chip.excluded
+                                                ? isLight
+                                                  ? 'bg-rose-100 text-rose-800 border-rose-300 line-through'
+                                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40 line-through'
+                                                : chip.isPulp
+                                                ? isLight
+                                                  ? 'bg-purple-100 text-purple-900 border-purple-300'
+                                                  : 'bg-purple-500/20 text-purple-200 border-purple-500/40'
+                                                : chip.isExtra
+                                                ? isLight
+                                                  ? 'bg-cyan-100 text-cyan-950 border-cyan-300'
+                                                  : 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                                                : isLight
+                                                ? 'bg-white text-slate-900 border-slate-300 shadow-sm'
+                                                : 'bg-slate-900 text-slate-100 border-slate-700'
+                                            }`}
+                                          >
+                                            <span>{chip.excluded ? '🚫' : chip.emoji}</span>
+                                            <span>{chip.excluded ? `SIN ${chip.name}` : chip.name}</span>
+                                            {!chip.excluded && (
+                                              <span className={`font-mono text-[10px] px-1 py-0.2 rounded ${
+                                                isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-800 text-amber-300'
+                                              }`}>
+                                                {chip.measure}
+                                              </span>
+                                            )}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    {prepNote && (
+                                      <div className={`text-[11px] font-bold flex items-start gap-1 pt-0.5 ${
+                                        isLight ? 'text-amber-950' : 'text-amber-200'
+                                      }`}>
+                                        <span>⚡</span>
+                                        <span>{prepNote}</span>
+                                      </div>
+                                    )}
+
+                                    {order.enableDisposables && disposableNames.length > 0 && (
+                                      <div className={`text-[10px] font-semibold flex items-start gap-1.5 pt-1 border-t ${
+                                        isLight ? 'text-slate-700 border-amber-200/80' : 'text-slate-400 border-slate-800'
+                                      }`}>
+                                        <span className="shrink-0 whitespace-nowrap font-bold">📦 Empaque (x1):</span>
+                                        <span className="leading-snug">{disposableNames.join(', ')}</span>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              };
+
+                              if (item.isCombo && item.comboItems && item.comboItems.length > 0) {
+                                return (
+                                  <div className="space-y-1">
+                                    {item.comboItems.map((ci, cIdx) => {
+                                      const subProd = allMenuProducts.find(p => p.id === ci.productId);
+                                      if (!subProd) return null;
+                                      return renderRecipeUnitCard(
+                                        `${item.id}-combo-${cIdx}`,
+                                        ci.quantity * item.quantity,
+                                        subProd.recipeBom,
+                                        subProd.prepNote,
+                                        ci.name,
+                                        false
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              }
+
+                              return renderRecipeUnitCard(
+                                `${item.id}-single`,
+                                item.quantity,
+                                item.recipeBom,
+                                menuProd?.prepNote,
+                                undefined,
+                                true
+                              );
+                            })()}
 
                             {/* DECISIÓN OPERATIVA BARRA: ¿Fruta Fresca o Pulpa de Rescate (Pastilla Compacta por Fruta)? */}
                             {hasFruit && (() => {

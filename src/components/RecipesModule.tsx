@@ -2,13 +2,6 @@ import React, { useState, useMemo } from 'react';
 import {
   BookOpen,
   Plus,
-  Trash2,
-  TrendingUp,
-  Percent,
-  CheckCircle2,
-  DollarSign,
-  AlertCircle,
-  Layers,
   Sparkles,
   Search,
   Edit3,
@@ -66,16 +59,23 @@ export const RecipesModule: React.FC = () => {
       const catObj = ingredientCategories.find(
         c => c.id === tm.variantCategory || c.name.toLowerCase() === (tm.variantCategory || '').toLowerCase()
       );
-      const subtitle = tm.hasVariants
+      const isExclude = tm.actionType === 'exclude';
+      const subtitle = isExclude
+        ? `🚫 Exclusión • Anula ${linkedIng?.name || tm.ingredientId} del BOM`
+        : tm.hasVariants
         ? `✨ Selección en POS (${catObj ? `${catObj.icon || '🏷️'} ${catObj.name}` : tm.variantCategory || 'Variantes'}) • ${tm.portionQuantity} ${tm.portionUnit}`
         : `${tm.portionQuantity} ${tm.portionUnit} de ${linkedIng?.name || tm.ingredientId}`;
 
       return {
         id: tm.id,
-        code: 'TOP',
+        code: isExclude ? 'SIN' : 'TOP',
         label: tm.name,
         subtitle,
-        badge: `+ S/ ${tm.defaultPriceDelta.toFixed(2)}`
+        badge: isExclude
+          ? tm.defaultPriceDelta > 0
+            ? `SIN (+S/ ${tm.defaultPriceDelta.toFixed(2)})`
+            : 'SIN'
+          : `+ S/ ${tm.defaultPriceDelta.toFixed(2)}`
       };
     });
   }, [toppingsMaster, ingredients, ingredientCategories]);
@@ -94,7 +94,6 @@ export const RecipesModule: React.FC = () => {
   );
 
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [filterType, setFilterType] = useState<'all' | 'final' | 'base'>('all');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [selectedProductId, setSelectedProductId] = useState<string>(allProducts[0]?.id || '');
 
@@ -108,6 +107,7 @@ export const RecipesModule: React.FC = () => {
   const [newProductName, setNewProductName] = useState<string>('');
   const [newProductShortName, setNewProductShortName] = useState<string>('');
   const [newProductDescription, setNewProductDescription] = useState<string>('');
+  const [newProductPrepNote, setNewProductPrepNote] = useState<string>('');
   const [newProductSku, setNewProductSku] = useState<string>('');
   const [newProductLine, setNewProductLine] = useState<string>(menuConfig.lines[0]?.id || '');
   const [newProductCategoryId, setNewProductCategoryId] = useState<string>(
@@ -130,12 +130,12 @@ export const RecipesModule: React.FC = () => {
   const [editProductShortName, setEditProductShortName] = useState<string>('');
   const [editProductPrice, setEditProductPrice] = useState<string>('');
   const [editProductDescription, setEditProductDescription] = useState<string>('');
+  const [editProductPrepNote, setEditProductPrepNote] = useState<string>('');
   const [editBomItems, setEditBomItems] = useState<BomItem[]>([]);
   const [editFlavorSlots, setEditFlavorSlots] = useState<FlavorSlotConfig[]>([]);
   const [editServingOptions, setEditServingOptions] = useState<ServingOptionConfig[]>([]);
   const [editQuickModifiers, setEditQuickModifiers] = useState<QuickModifier[]>([]);
   const [newModLabel, setNewModLabel] = useState<string>('');
-  const [newModPriceDelta, setNewModPriceDelta] = useState<string>('1.50');
   const [editTempIngId, setEditTempIngId] = useState<string>(ingredients[0]?.id || '');
   const [editTempQty, setEditTempQty] = useState<string>('0.100');
   const [selectedToppingId, setSelectedToppingId] = useState<string>(toppingsMaster[0]?.id || '');
@@ -174,15 +174,6 @@ export const RecipesModule: React.FC = () => {
     };
     updateProductRecipe(updated);
   };
-
-  // Insumos elegibles para ranuras de helados o lácteos
-  const iceCreamIngredients = useMemo(() => {
-    return ingredients.filter(i =>
-      i.name.toLowerCase().includes('helado') ||
-      i.category?.toLowerCase() === 'lacteos' ||
-      i.category?.toLowerCase() === 'helados'
-    );
-  }, [ingredients]);
 
   // Insumos descartables disponibles para vincular a presentaciones de servido
   const disposableIngredients = useMemo(() => {
@@ -242,6 +233,7 @@ export const RecipesModule: React.FC = () => {
     const list: { id: string; name: string; lineId: string; icon: string }[] = [];
     menuConfig.lines.forEach(l => {
       l.categories.forEach(c => {
+        if (c.id === 'cat-subrecetas-base') return;
         list.push({
           id: c.id,
           name: c.name,
@@ -283,19 +275,21 @@ export const RecipesModule: React.FC = () => {
   const selectedProduct = allProducts.find(p => p.id === selectedProductId) || filteredProducts[0] || allProducts[0];
 
   // Separación técnica: Insumos Comestibles (Salón) vs Descartables Asociados (Llevar)
-  const edibleBomItems = selectedProduct
-    ? selectedProduct.recipeBom.filter(b => {
-        const ing = ingredients.find(i => i.id === b.ingredientId);
-        return !b.isDisposable && ing?.itemType !== 'descartable';
-      })
-    : [];
+  const edibleBomItems = useMemo(() => {
+    if (!selectedProduct) return [];
+    return selectedProduct.recipeBom.filter(b => {
+      const ing = ingredients.find(i => i.id === b.ingredientId);
+      return !b.isDisposable && ing?.itemType !== 'descartable';
+    });
+  }, [selectedProduct, ingredients]);
 
-  const disposableBomItems = selectedProduct
-    ? selectedProduct.recipeBom.filter(b => {
-        const ing = ingredients.find(i => i.id === b.ingredientId);
-        return b.isDisposable || ing?.itemType === 'descartable';
-      })
-    : [];
+  const disposableBomItems = useMemo(() => {
+    if (!selectedProduct) return [];
+    return selectedProduct.recipeBom.filter(b => {
+      const ing = ingredients.find(i => i.id === b.ingredientId);
+      return b.isDisposable || ing?.itemType === 'descartable';
+    });
+  }, [selectedProduct, ingredients]);
 
   const slotsCost = calculateSlotsCost(selectedProduct?.flavorSlots || []);
   const edibleCost = calculateBomCost(edibleBomItems) + slotsCost;
@@ -385,6 +379,7 @@ export const RecipesModule: React.FC = () => {
     setEditProductShortName(prod.shortName || prod.name);
     setEditProductPrice(prod.price.toString());
     setEditProductDescription(prod.description || '');
+    setEditProductPrepNote(prod.prepNote || '');
     setEditBomItems([...prod.recipeBom]);
     setEditFlavorSlots(prod.flavorSlots ? [...prod.flavorSlots] : []);
     setEditServingOptions(prod.servingOptions ? [...prod.servingOptions] : []);
@@ -432,6 +427,7 @@ export const RecipesModule: React.FC = () => {
       name: editProductName.trim(),
       shortName: editProductShortName.trim() || editProductName.trim(),
       description: editProductDescription.trim(),
+      prepNote: editProductPrepNote.trim() || undefined,
       price: parseFloat(editProductPrice) || selectedProduct.price,
       targetCost: newCost,
       quickModifiers: editQuickModifiers,
@@ -483,6 +479,7 @@ export const RecipesModule: React.FC = () => {
     setNewProductName('');
     setNewProductShortName('');
     setNewProductDescription('');
+    setNewProductPrepNote('');
     setNewProductPrice('12.00');
     setNewProductType('final');
     setNewBomItems([]);
@@ -509,6 +506,7 @@ export const RecipesModule: React.FC = () => {
       name: newProductName.trim(),
       shortName: newProductShortName.trim() || newProductName.trim(),
       description: newProductDescription.trim(),
+      prepNote: newProductPrepNote.trim() || undefined,
       price: isSub ? 0 : (parseFloat(newProductPrice) || newRecipeSuggestedPrice30),
       targetCost: newRecipeEdibleCost,
       category: isSub ? 'cat-subrecetas-base' : newProductCategoryId,
@@ -792,6 +790,16 @@ export const RecipesModule: React.FC = () => {
                 </div>
                 <h3 className={`text-2xl font-black mt-1 ${isLight ? 'text-slate-900' : 'text-white'}`}>{selectedProduct.name}</h3>
                 <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-600 font-medium' : 'text-slate-400'}`}>{selectedProduct.description}</p>
+                {selectedProduct.prepNote && (
+                  <div className={`mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-bold ${
+                    isLight
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                  }`}>
+                    <span>⚡ Barra KDS:</span>
+                    <span>{selectedProduct.prepNote}</span>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
@@ -899,6 +907,9 @@ export const RecipesModule: React.FC = () => {
                   <h4 className="text-sm font-black">
                     Composición de Costos vs. Margen Bruto
                   </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    La base coloreada representa el <b>% de Food Cost</b> (insumos) y la parte verde superior el <b>% de Margen Bruto</b> sobre el 100% del precio de venta.
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -929,38 +940,40 @@ export const RecipesModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-                <div className="md:col-span-5 flex justify-center">
+              <div className="flex flex-col gap-4">
+                <div className="flex justify-center">
                   <ColorFigure
                     figureId="foodCostCup"
                     data={foodCostCupData}
                     brandHex={brandHex}
+                    raw={true}
                     hand={true}
+                    fitKey={`foodcup-v3-${showCupXray}-${showCupLabels}`}
                     className="w-full max-w-[270px] aspect-[4/3]"
                     ariaLabel={`Vaso de Food Cost para ${selectedProduct.name}`}
                   />
                 </div>
 
-                <div className="md:col-span-7 space-y-2.5">
+                <div className="space-y-2.5">
                   {foodCostCupData.layers.length === 0 ? (
                     <p className="text-xs text-slate-500 italic">
                       Esta receta aún no tiene insumos con costo registrado en su BOM.
                     </p>
                   ) : (
-                    <div className="space-y-1.5">
+                    <div className="grid grid-cols-1 gap-1.5">
                       {foodCostCupData.layers.map((layer, idx) => (
                         <div
                           key={idx}
-                          className="cf-card-soft px-3 py-1.5 flex items-center justify-between text-xs"
+                          className="cf-card-soft px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span
                               className="w-3 h-3 rounded-full border border-[#231e16]/70 shrink-0"
                               style={{ backgroundColor: layer.color }}
                             />
-                            <span className="font-bold truncate">{layer.label}</span>
+                            <span className="font-bold truncate" title={layer.label}>{layer.label}</span>
                           </div>
-                          <div className="flex items-center gap-3 font-mono shrink-0">
+                          <div className="flex items-center gap-2 font-mono shrink-0">
                             <span className="text-[11px] text-slate-500">{layer.pct}%</span>
                             <span className="font-black">S/ {layer.cost.toFixed(2)}</span>
                           </div>
@@ -968,12 +981,12 @@ export const RecipesModule: React.FC = () => {
                       ))}
 
                       {!foodCostCupData.isSubrecipe && selectedProduct.price > 0 && (
-                        <div className="cf-card-soft px-3 py-1.5 flex items-center justify-between text-xs border-emerald-500/40">
-                          <div className="flex items-center gap-2">
-                            <span className="w-3 h-3 rounded-full border border-[#231e16]/70 bg-[#93d3b0]" />
-                            <span className="font-bold">Margen Bruto (Salón)</span>
+                        <div className="cf-card-soft px-3 py-1.5 flex items-center justify-between gap-2 text-xs border-emerald-500/40">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-3 h-3 rounded-full border border-[#231e16]/70 bg-[#93d3b0] shrink-0" />
+                            <span className="font-bold truncate">Margen Bruto (Salón)</span>
                           </div>
-                          <div className="flex items-center gap-3 font-mono">
+                          <div className="flex items-center gap-2 font-mono shrink-0">
                             <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
                               {foodCostCupData.marginPct}%
                             </span>
@@ -1351,7 +1364,7 @@ export const RecipesModule: React.FC = () => {
                     newRecipeActiveTab === 'bom' ? 'bg-slate-950 text-amber-300' : 'bg-slate-900 text-slate-400'
                   }`}
                 >
-                  {newBomItems.length}
+                  {newBomItems.length + newFlavorSlots.length}
                 </span>
               </button>
 
@@ -1366,13 +1379,13 @@ export const RecipesModule: React.FC = () => {
                   }`}
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>2. Opciones, Toppings & Servido (POS)</span>
+                  <span>2. Toppings & Servido (POS)</span>
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
                       newRecipeActiveTab === 'options' ? 'bg-slate-950 text-cyan-300' : 'bg-slate-900 text-slate-400'
                     }`}
                   >
-                    {newFlavorSlots.length + newQuickModifiers.length + newServingOptions.length}
+                    {newQuickModifiers.length + newServingOptions.length}
                   </span>
                 </button>
               )}
@@ -1541,6 +1554,23 @@ export const RecipesModule: React.FC = () => {
                       </div>
                     )}
 
+                    {/* Paso Rápido de Barra para KDS */}
+                    <div>
+                      <label className={`block text-xs font-bold mb-1 flex items-center justify-between ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        <span>⚡ Paso Rápido de Barra (KDS - Opcional)</span>
+                        <span className="text-[10px] text-slate-400 font-normal">Aparece en la comanda del operario</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej. Licuar 35s con 4 cubos de hielo, servir frío"
+                        value={newProductPrepNote}
+                        onChange={e => setNewProductPrepNote(e.target.value)}
+                        className={`w-full rounded-xl p-2.5 text-xs font-medium border focus:outline-none focus:border-amber-500 ${
+                          isLight ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400' : 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
+                        }`}
+                      />
+                    </div>
+
                     {/* Notas de Preparación / Descripción de Carta */}
                     <div>
                       <label className="block text-xs font-bold text-slate-300 mb-1 flex items-center justify-between">
@@ -1669,175 +1699,177 @@ export const RecipesModule: React.FC = () => {
                       </div>
                     )}
                   </div>
+
+                  {/* SECCIÓN BOM VARIABLE: Ranuras de Insumo Variable / A Elección */}
+                  {newProductType === 'final' && (
+                    <div className="p-4 bg-cyan-950/30 border border-cyan-500/30 rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-black text-cyan-300 flex items-center gap-1.5 uppercase tracking-wider">
+                            <span>✨</span> Ranuras de Insumo Variable / A Elección (Panes, Helados, Leches, etc.)
+                          </h4>
+                          <p className="text-[11px] text-slate-400">
+                            Configura qué opciones elegirá el mesero al tomar el pedido (ej. Tipo de Pan, Bola de Helado, Sabor de Jarabe).
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIdx = newFlavorSlots.length;
+                            const defaultCat = availableIngredientCategories[0]?.id || 'helados';
+                            const catConfig = availableIngredientCategories[0] || { label: 'Opción a Elección', defaultQty: 1, defaultUnit: 'und' };
+                            const defaultAllowed = defaultCat ? ingredients.filter(i => i.category === defaultCat).map(i => i.id) : [];
+
+                            setNewFlavorSlots(prev => [
+                              ...prev,
+                              {
+                                slotIndex: nextIdx,
+                                label: `Opción ${nextIdx + 1} (${catConfig.label || 'Elección'})`,
+                                category: defaultCat,
+                                quantity: catConfig.defaultQty || 1,
+                                unit: (catConfig.defaultUnit as any) || 'und',
+                                required: true,
+                                allowedIngredientIds: defaultAllowed.length > 0 ? defaultAllowed : undefined
+                              }
+                            ]);
+                          }}
+                          className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1 shadow transition-all active:scale-95"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ Añadir Opción Variable</span>
+                        </button>
+                      </div>
+
+                      {newFlavorSlots.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 italic py-1">
+                          Sin ranuras variables. El producto no preguntará por sabores ni tipos de pan al agregarse al pedido.
+                        </p>
+                      ) : (
+                        <div className="space-y-3 pt-1">
+                          {newFlavorSlots.map((slot, sIdx) => {
+                            const slotCost = calculateSlotCost(slot);
+                            const currentCat = slot.category || 'todas';
+                            const categoryIngredients = currentCat === 'todas'
+                              ? ingredients
+                              : ingredients.filter(i => i.category === currentCat);
+
+                            return (
+                              <div key={sIdx} className="bg-slate-900 border border-cyan-500/20 rounded-xl p-3 space-y-2.5 text-xs">
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 flex-1">
+                                    <span className="font-bold text-cyan-400 shrink-0">Opción {sIdx + 1}:</span>
+                                    <input
+                                      type="text"
+                                      value={slot.label}
+                                      onChange={e => {
+                                        const val = e.target.value;
+                                        setNewFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, label: val } : s));
+                                      }}
+                                      className="bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1 text-xs font-semibold flex-1 focus:border-cyan-500 focus:outline-none"
+                                      placeholder="Ej. Tipo de Pan, Bola 1, Tipo de Leche"
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[10px] text-slate-400 shrink-0">Categoría:</span>
+                                    <select
+                                      value={currentCat}
+                                      onChange={e => {
+                                        const newCat = e.target.value;
+                                        const catConf = availableIngredientCategories.find(c => c.id === newCat);
+                                        const allowed = newCat === 'todas'
+                                          ? undefined
+                                          : ingredients.filter(i => i.category === newCat).map(i => i.id);
+
+                                        setNewFlavorSlots(prev => prev.map((s, i) => {
+                                          if (i !== sIdx) return s;
+                                          return {
+                                            ...s,
+                                            category: newCat,
+                                            quantity: catConf?.defaultQty || s.quantity,
+                                            unit: (catConf?.defaultUnit as any) || s.unit,
+                                            label: s.label.startsWith('Opción') ? `Opción ${sIdx + 1} (${catConf?.label || 'Elección'})` : s.label,
+                                            allowedIngredientIds: allowed && allowed.length > 0 ? allowed : undefined
+                                          };
+                                        }));
+                                      }}
+                                      className="bg-slate-950 border border-slate-700 text-cyan-300 font-bold rounded-lg px-2 py-1 text-xs focus:border-cyan-500 focus:outline-none"
+                                    >
+                                      {availableIngredientCategories.map(cat => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {cat.label}
+                                        </option>
+                                      ))}
+                                    </select>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setNewFlavorSlots(prev => prev.filter((_, i) => i !== sIdx).map((s, idx) => ({ ...s, slotIndex: idx })));
+                                      }}
+                                      className="text-rose-400 hover:text-rose-300 font-bold px-2 py-1 hover:bg-rose-500/10 rounded"
+                                      title="Eliminar ranura"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-slate-400">Porción descontada:</span>
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      value={slot.quantity}
+                                      onChange={e => {
+                                        const val = parseFloat(e.target.value) || 0;
+                                        setNewFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, quantity: val } : s));
+                                      }}
+                                      className="w-16 bg-slate-950 border border-slate-700 text-white rounded-lg px-2 py-0.5 text-xs text-center font-bold"
+                                    />
+                                    <select
+                                      value={slot.unit}
+                                      onChange={e => {
+                                        const u = e.target.value as any;
+                                        setNewFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, unit: u } : s));
+                                      }}
+                                      className="bg-slate-950 border border-slate-700 text-amber-400 font-mono rounded-lg px-1.5 py-0.5 text-xs font-bold"
+                                    >
+                                      <option value="und">und</option>
+                                      <option value="L">L</option>
+                                      <option value="kg">kg</option>
+                                      <option value="ml">ml</option>
+                                      <option value="g">g</option>
+                                    </select>
+                                    <span className="text-emerald-400 font-mono font-bold">
+                                      ~S/ {slotCost.toFixed(2)} / porción
+                                    </span>
+                                  </div>
+
+                                  <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                                    <span className="text-cyan-400 font-bold">
+                                      {categoryIngredients.length} insumos elegibles:
+                                    </span>
+                                    <span className="truncate max-w-[200px] text-slate-300">
+                                      {categoryIngredients.map(i => i.name.replace(/^(Helado |Pan )/i, '')).slice(0, 3).join(', ')}
+                                      {categoryIngredients.length > 3 ? '...' : ''}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* ================= PESTAÑA 2: OPCIONES & TOPPINGS POS ================= */}
+              {/* ================= PESTAÑA 2: TOPPINGS & SERVIDO POS ================= */}
               {newRecipeActiveTab === 'options' && newProductType === 'final' && (
                 <div className="space-y-4 animate-in fade-in">
-                  {/* SECCIÓN 1: Ranuras de Insumo Variable / A Elección */}
-                  <div className="p-4 bg-cyan-950/30 border border-cyan-500/30 rounded-2xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="text-xs font-black text-cyan-300 flex items-center gap-1.5 uppercase tracking-wider">
-                          <span>✨</span> Ranuras de Insumo Variable / A Elección (Panes, Helados, Leches, etc.)
-                        </h4>
-                        <p className="text-[11px] text-slate-400">
-                          Configura qué opciones elegirá el mesero al tomar el pedido (ej. Tipo de Pan, Bola de Helado, Sabor de Jarabe).
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextIdx = newFlavorSlots.length;
-                          const defaultCat = availableIngredientCategories[0]?.id || 'helados';
-                          const catConfig = availableIngredientCategories[0] || { label: 'Opción a Elección', defaultQty: 1, defaultUnit: 'und' };
-                          const defaultAllowed = defaultCat ? ingredients.filter(i => i.category === defaultCat).map(i => i.id) : [];
-
-                          setNewFlavorSlots(prev => [
-                            ...prev,
-                            {
-                              slotIndex: nextIdx,
-                              label: `Opción ${nextIdx + 1} (${catConfig.label || 'Elección'})`,
-                              category: defaultCat,
-                              quantity: catConfig.defaultQty || 1,
-                              unit: (catConfig.defaultUnit as any) || 'und',
-                              required: true,
-                              allowedIngredientIds: defaultAllowed.length > 0 ? defaultAllowed : undefined
-                            }
-                          ]);
-                        }}
-                        className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1 shadow transition-all active:scale-95"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>+ Añadir Opción Variable</span>
-                      </button>
-                    </div>
-
-                    {newFlavorSlots.length === 0 ? (
-                      <p className="text-[11px] text-slate-500 italic py-1">
-                        Sin ranuras variables. El producto no preguntará por sabores ni tipos de pan al agregarse al pedido.
-                      </p>
-                    ) : (
-                      <div className="space-y-3 pt-1">
-                        {newFlavorSlots.map((slot, sIdx) => {
-                          const slotCost = calculateSlotCost(slot);
-                          const currentCat = slot.category || 'todas';
-                          const categoryIngredients = currentCat === 'todas'
-                            ? ingredients
-                            : ingredients.filter(i => i.category === currentCat);
-
-                          return (
-                            <div key={sIdx} className="bg-slate-900 border border-cyan-500/20 rounded-xl p-3 space-y-2.5 text-xs">
-                              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 flex-1">
-                                  <span className="font-bold text-cyan-400 shrink-0">Opción {sIdx + 1}:</span>
-                                  <input
-                                    type="text"
-                                    value={slot.label}
-                                    onChange={e => {
-                                      const val = e.target.value;
-                                      setNewFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, label: val } : s));
-                                    }}
-                                    className="bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1 text-xs font-semibold flex-1 focus:border-cyan-500 focus:outline-none"
-                                    placeholder="Ej. Tipo de Pan, Bola 1, Tipo de Leche"
-                                  />
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] text-slate-400 shrink-0">Categoría:</span>
-                                  <select
-                                    value={currentCat}
-                                    onChange={e => {
-                                      const newCat = e.target.value;
-                                      const catConf = availableIngredientCategories.find(c => c.id === newCat);
-                                      const allowed = newCat === 'todas'
-                                        ? undefined
-                                        : ingredients.filter(i => i.category === newCat).map(i => i.id);
-
-                                      setNewFlavorSlots(prev => prev.map((s, i) => {
-                                        if (i !== sIdx) return s;
-                                        return {
-                                          ...s,
-                                          category: newCat,
-                                          quantity: catConf?.defaultQty || s.quantity,
-                                          unit: (catConf?.defaultUnit as any) || s.unit,
-                                          label: s.label.startsWith('Opción') ? `Opción ${sIdx + 1} (${catConf?.label || 'Elección'})` : s.label,
-                                          allowedIngredientIds: allowed && allowed.length > 0 ? allowed : undefined
-                                        };
-                                      }));
-                                    }}
-                                    className="bg-slate-950 border border-slate-700 text-cyan-300 font-bold rounded-lg px-2 py-1 text-xs focus:border-cyan-500 focus:outline-none"
-                                  >
-                                    {availableIngredientCategories.map(cat => (
-                                      <option key={cat.id} value={cat.id}>
-                                        {cat.label}
-                                      </option>
-                                    ))}
-                                  </select>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setNewFlavorSlots(prev => prev.filter((_, i) => i !== sIdx).map((s, idx) => ({ ...s, slotIndex: idx })));
-                                    }}
-                                    className="text-rose-400 hover:text-rose-300 font-bold px-2 py-1 hover:bg-rose-500/10 rounded"
-                                    title="Eliminar ranura"
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-slate-400">Porción descontada:</span>
-                                  <input
-                                    type="number"
-                                    step="any"
-                                    value={slot.quantity}
-                                    onChange={e => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      setNewFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, quantity: val } : s));
-                                    }}
-                                    className="w-16 bg-slate-950 border border-slate-700 text-white rounded-lg px-2 py-0.5 text-xs text-center font-bold"
-                                  />
-                                  <select
-                                    value={slot.unit}
-                                    onChange={e => {
-                                      const u = e.target.value as any;
-                                      setNewFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, unit: u } : s));
-                                    }}
-                                    className="bg-slate-950 border border-slate-700 text-amber-400 font-mono rounded-lg px-1.5 py-0.5 text-xs font-bold"
-                                  >
-                                    <option value="und">und</option>
-                                    <option value="L">L</option>
-                                    <option value="kg">kg</option>
-                                    <option value="ml">ml</option>
-                                    <option value="g">g</option>
-                                  </select>
-                                  <span className="text-emerald-400 font-mono font-bold">
-                                    ~S/ {slotCost.toFixed(2)} / porción
-                                  </span>
-                                </div>
-
-                                <div className="text-[10px] text-slate-400 flex items-center gap-1">
-                                  <span className="text-cyan-400 font-bold">
-                                    {categoryIngredients.length} insumos elegibles:
-                                  </span>
-                                  <span className="truncate max-w-[200px] text-slate-300">
-                                    {categoryIngredients.map(i => i.name.replace(/^(Helado |Pan )/i, '')).slice(0, 3).join(', ')}
-                                    {categoryIngredients.length > 3 ? '...' : ''}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
                   {/* SECCIÓN 2: Personalizaciones Base & Toppings Maestros */}
                   <div className="p-4 bg-slate-950/80 rounded-2xl border border-slate-800 space-y-3.5">
                     <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -1957,23 +1989,32 @@ export const RecipesModule: React.FC = () => {
                             onClick={() => {
                               const tm = toppingsMaster.find(t => t.id === newSelectedToppingId) || toppingsMaster[0];
                               if (tm) {
+                                const isExclude = tm.actionType === 'exclude';
+                                const displayLabel = isExclude
+                                  ? tm.name.toLowerCase().startsWith('sin ')
+                                    ? tm.name
+                                    : `Sin ${tm.name}`
+                                  : `+ ${tm.name}`;
                                 const alreadyAdded = newQuickModifiers.some(
-                                  m => m.toppingMasterId === tm.id || m.label.toLowerCase() === `+ ${tm.name.toLowerCase()}`
+                                  m =>
+                                    m.toppingMasterId === tm.id ||
+                                    m.label.toLowerCase() === displayLabel.toLowerCase()
                                 );
                                 if (!alreadyAdded) {
                                   setNewQuickModifiers(prev => [
                                     ...prev,
                                     {
-                                      id: `mod-top-${tm.id}`,
-                                      label: `+ ${tm.name}`,
-                                      priceDelta: tm.defaultPriceDelta,
+                                      id: isExclude ? `mod-exc-${tm.id}` : `mod-top-${tm.id}`,
+                                      label: displayLabel,
+                                      actionType: isExclude ? 'exclude' : 'add',
+                                      priceDelta: tm.defaultPriceDelta || 0,
                                       toppingMasterId: tm.id,
                                       ingredientId: tm.ingredientId,
-                                      quantity: tm.portionQuantity,
+                                      quantity: isExclude ? 0 : tm.portionQuantity,
                                       unit: tm.portionUnit,
-                                      hasVariants: tm.hasVariants,
-                                      variantCategory: tm.variantCategory,
-                                      allowedIngredientIds: tm.allowedIngredientIds
+                                      hasVariants: isExclude ? false : tm.hasVariants,
+                                      variantCategory: isExclude ? undefined : tm.variantCategory,
+                                      allowedIngredientIds: isExclude ? undefined : tm.allowedIngredientIds
                                     }
                                   ]);
                                 }
@@ -1998,9 +2039,17 @@ export const RecipesModule: React.FC = () => {
                         </p>
                       ) : (
                         newQuickModifiers.map((mod, idx) => {
-                          const isSinAzucar = mod.id === 'mod-sin-azucar' || mod.label.toLowerCase().includes('sin azucar') || mod.label.toLowerCase().includes('sin azúcar');
-                          const linkedIng = mod.ingredientId ? ingredients.find(i => i.id === mod.ingredientId) : undefined;
-                          const hasPortion = Boolean(mod.quantity && mod.quantity > 0);
+                          const masterTop = mod.toppingMasterId ? toppingsMaster.find(t => t.id === mod.toppingMasterId) : undefined;
+                          const isExcludeMod = mod.actionType === 'exclude' || masterTop?.actionType === 'exclude';
+                          const isSinAzucar =
+                            !isExcludeMod &&
+                            (mod.id === 'mod-sin-azucar' ||
+                              mod.label.toLowerCase().includes('sin azucar') ||
+                              mod.label.toLowerCase().includes('sin azúcar'));
+                          const linkedIng = (mod.ingredientId || masterTop?.ingredientId)
+                            ? ingredients.find(i => i.id === (mod.ingredientId || masterTop?.ingredientId))
+                            : undefined;
+                          const hasPortion = !isExcludeMod && Boolean(mod.quantity && mod.quantity > 0);
                           const catObj = mod.variantCategory ? ingredientCategories.find(c => c.id === mod.variantCategory) : undefined;
 
                           return (
@@ -2010,12 +2059,17 @@ export const RecipesModule: React.FC = () => {
                             >
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-white">{mod.label}</span>
+                                {isExcludeMod && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30">
+                                    🚫 Excluye {linkedIng?.name || 'insumo'} del Kárdex FIFO
+                                  </span>
+                                )}
                                 {isSinAzucar && (
                                   <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 font-bold border border-cyan-500/30">
                                     🚫 Anula consumo de azúcar en almacén
                                   </span>
                                 )}
-                                {mod.hasVariants ? (
+                                {mod.hasVariants && !isExcludeMod ? (
                                   <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30 font-mono">
                                     ✨ Selección en POS: {mod.quantity} {mod.unit} ({catObj ? `${catObj.icon || '🏷️'} ${catObj.name}` : mod.variantCategory || 'Sabor a elección'})
                                   </span>
@@ -2310,7 +2364,7 @@ export const RecipesModule: React.FC = () => {
                     editRecipeActiveTab === 'bom' ? 'bg-slate-950 text-amber-300' : 'bg-slate-900 text-slate-400'
                   }`}
                 >
-                  {editBomItems.length}
+                  {editBomItems.length + editFlavorSlots.length}
                 </span>
               </button>
 
@@ -2325,13 +2379,13 @@ export const RecipesModule: React.FC = () => {
                   }`}
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>2. Opciones, Toppings & Servido (POS)</span>
+                  <span>2. Toppings & Servido (POS)</span>
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
                       editRecipeActiveTab === 'options' ? 'bg-slate-950 text-cyan-300' : 'bg-slate-900 text-slate-400'
                     }`}
                   >
-                    {editFlavorSlots.length + editQuickModifiers.length + editServingOptions.length}
+                    {editQuickModifiers.length + editServingOptions.length}
                   </span>
                 </button>
               )}
@@ -2391,6 +2445,23 @@ export const RecipesModule: React.FC = () => {
                           <span className="font-mono font-bold text-amber-400">{selectedProduct.sku}</span>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Paso Rápido de Barra para KDS */}
+                    <div className="space-y-1">
+                      <label className={`block text-xs font-bold flex items-center justify-between ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                        <span>⚡ Paso Rápido de Barra (KDS - Opcional)</span>
+                        <span className="text-[10px] text-slate-400 font-normal">Aparece en la comanda del operario</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej. Licuar 35s con 4 cubos de hielo, servir frío"
+                        value={editProductPrepNote}
+                        onChange={e => setEditProductPrepNote(e.target.value)}
+                        className={`w-full rounded-xl p-2.5 text-xs font-medium border focus:outline-none focus:border-amber-500 ${
+                          isLight ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400' : 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
+                        }`}
+                      />
                     </div>
 
                     {/* Notas de Preparación */}
@@ -2541,175 +2612,177 @@ export const RecipesModule: React.FC = () => {
                       </div>
                     );
                   })()}
+
+                  {/* SECCIÓN BOM VARIABLE: Ranuras de Insumo Variable / A Elección */}
+                  {selectedProduct.recipeType !== 'base' && (
+                    <div className="p-4 bg-cyan-950/30 border border-cyan-500/30 rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-black text-cyan-300 flex items-center gap-1.5 uppercase tracking-wider">
+                            <span>✨</span> Ranuras de Insumo Variable / A Elección (Panes, Helados, Leches, etc.)
+                          </h4>
+                          <p className="text-[11px] text-slate-400">
+                            Configura qué opciones elegirá el mesero al tomar el pedido (ej. Tipo de Pan, Bola de Helado, Sabor de Jarabe).
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIdx = editFlavorSlots.length;
+                            const defaultCat = availableIngredientCategories[0]?.id || 'helados';
+                            const catConfig = availableIngredientCategories[0] || { label: 'Opción a Elección', defaultQty: 1, defaultUnit: 'und' };
+                            const defaultAllowed = defaultCat ? ingredients.filter(i => i.category === defaultCat).map(i => i.id) : [];
+
+                            setEditFlavorSlots(prev => [
+                              ...prev,
+                              {
+                                slotIndex: nextIdx,
+                                label: `Opción ${nextIdx + 1} (${catConfig.label || 'Elección'})`,
+                                category: defaultCat,
+                                quantity: catConfig.defaultQty || 1,
+                                unit: (catConfig.defaultUnit as any) || 'und',
+                                required: true,
+                                allowedIngredientIds: defaultAllowed.length > 0 ? defaultAllowed : undefined
+                              }
+                            ]);
+                          }}
+                          className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1 shadow transition-all active:scale-95"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ Añadir Opción Variable</span>
+                        </button>
+                      </div>
+
+                      {editFlavorSlots.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 italic py-1">
+                          Sin ranuras variables. El producto no preguntará por sabores ni panes al tomar pedido.
+                        </p>
+                      ) : (
+                        <div className="space-y-3 pt-1">
+                          {editFlavorSlots.map((slot, sIdx) => {
+                            const slotCost = calculateSlotCost(slot);
+                            const currentCat = slot.category || 'todas';
+                            const categoryIngredients = currentCat === 'todas'
+                              ? ingredients
+                              : ingredients.filter(i => i.category === currentCat);
+
+                            return (
+                              <div key={sIdx} className="bg-slate-900 border border-cyan-500/20 rounded-xl p-3 space-y-2.5 text-xs">
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 flex-1">
+                                    <span className="font-bold text-cyan-400 shrink-0">Opción {sIdx + 1}:</span>
+                                    <input
+                                      type="text"
+                                      value={slot.label}
+                                      onChange={e => {
+                                        const val = e.target.value;
+                                        setEditFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, label: val } : s));
+                                      }}
+                                      className="bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1 text-xs font-semibold flex-1 focus:border-cyan-500 focus:outline-none"
+                                      placeholder="Ej. Tipo de Pan, Bola 1, Tipo de Leche"
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[10px] text-slate-400 shrink-0">Categoría:</span>
+                                    <select
+                                      value={currentCat}
+                                      onChange={e => {
+                                        const newCat = e.target.value;
+                                        const catConf = availableIngredientCategories.find(c => c.id === newCat);
+                                        const allowed = newCat === 'todas'
+                                          ? undefined
+                                          : ingredients.filter(i => i.category === newCat).map(i => i.id);
+
+                                        setEditFlavorSlots(prev => prev.map((s, i) => {
+                                          if (i !== sIdx) return s;
+                                          return {
+                                            ...s,
+                                            category: newCat,
+                                            quantity: catConf?.defaultQty || s.quantity,
+                                            unit: (catConf?.defaultUnit as any) || s.unit,
+                                            label: s.label.startsWith('Opción') ? `Opción ${sIdx + 1} (${catConf?.label || 'Elección'})` : s.label,
+                                            allowedIngredientIds: allowed && allowed.length > 0 ? allowed : undefined
+                                          };
+                                        }));
+                                      }}
+                                      className="bg-slate-950 border border-slate-700 text-cyan-300 font-bold rounded-lg px-2 py-1 text-xs focus:border-cyan-500 focus:outline-none"
+                                    >
+                                      {availableIngredientCategories.map(cat => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {cat.label}
+                                        </option>
+                                      ))}
+                                    </select>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditFlavorSlots(prev => prev.filter((_, i) => i !== sIdx).map((s, idx) => ({ ...s, slotIndex: idx })));
+                                      }}
+                                      className="text-rose-400 hover:text-rose-300 font-bold px-2 py-1 hover:bg-rose-500/10 rounded"
+                                      title="Eliminar ranura"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-slate-400">Porción descontada:</span>
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      value={slot.quantity}
+                                      onChange={e => {
+                                        const val = parseFloat(e.target.value) || 0;
+                                        setEditFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, quantity: val } : s));
+                                      }}
+                                      className="w-16 bg-slate-950 border border-slate-700 text-white rounded-lg px-2 py-0.5 text-xs text-center font-bold"
+                                    />
+                                    <select
+                                      value={slot.unit}
+                                      onChange={e => {
+                                        const u = e.target.value as any;
+                                        setEditFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, unit: u } : s));
+                                      }}
+                                      className="bg-slate-950 border border-slate-700 text-amber-400 font-mono rounded-lg px-1.5 py-0.5 text-xs font-bold"
+                                    >
+                                      <option value="und">und</option>
+                                      <option value="L">L</option>
+                                      <option value="kg">kg</option>
+                                      <option value="ml">ml</option>
+                                      <option value="g">g</option>
+                                    </select>
+                                    <span className="text-emerald-400 font-mono font-bold">
+                                      ~S/ {slotCost.toFixed(2)} / porción
+                                    </span>
+                                  </div>
+
+                                  <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                                    <span className="text-cyan-400 font-bold">
+                                      {categoryIngredients.length} insumos elegibles:
+                                    </span>
+                                    <span className="truncate max-w-[200px] text-slate-300">
+                                      {categoryIngredients.map(i => i.name.replace(/^(Helado |Pan )/i, '')).slice(0, 3).join(', ')}
+                                      {categoryIngredients.length > 3 ? '...' : ''}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* ================= PESTAÑA 2: OPCIONES & TOPPINGS POS ================= */}
+              {/* ================= PESTAÑA 2: TOPPINGS & SERVIDO POS ================= */}
               {editRecipeActiveTab === 'options' && selectedProduct.recipeType !== 'base' && (
                 <div className="space-y-4 animate-in fade-in">
-                  {/* SECCIÓN 1: Ranuras de Insumo Variable / A Elección */}
-                  <div className="p-4 bg-cyan-950/30 border border-cyan-500/30 rounded-2xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="text-xs font-black text-cyan-300 flex items-center gap-1.5 uppercase tracking-wider">
-                          <span>✨</span> Ranuras de Insumo Variable / A Elección (Panes, Helados, Leches, etc.)
-                        </h4>
-                        <p className="text-[11px] text-slate-400">
-                          Configura qué opciones elegirá el mesero al tomar el pedido (ej. Tipo de Pan, Bola de Helado, Sabor de Jarabe).
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextIdx = editFlavorSlots.length;
-                          const defaultCat = availableIngredientCategories[0]?.id || 'helados';
-                          const catConfig = availableIngredientCategories[0] || { label: 'Opción a Elección', defaultQty: 1, defaultUnit: 'und' };
-                          const defaultAllowed = defaultCat ? ingredients.filter(i => i.category === defaultCat).map(i => i.id) : [];
-
-                          setEditFlavorSlots(prev => [
-                            ...prev,
-                            {
-                              slotIndex: nextIdx,
-                              label: `Opción ${nextIdx + 1} (${catConfig.label || 'Elección'})`,
-                              category: defaultCat,
-                              quantity: catConfig.defaultQty || 1,
-                              unit: (catConfig.defaultUnit as any) || 'und',
-                              required: true,
-                              allowedIngredientIds: defaultAllowed.length > 0 ? defaultAllowed : undefined
-                            }
-                          ]);
-                        }}
-                        className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1 shadow transition-all active:scale-95"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>+ Añadir Opción Variable</span>
-                      </button>
-                    </div>
-
-                    {editFlavorSlots.length === 0 ? (
-                      <p className="text-[11px] text-slate-500 italic py-1">
-                        Sin ranuras variables. El producto no preguntará por sabores ni panes al tomar pedido.
-                      </p>
-                    ) : (
-                      <div className="space-y-3 pt-1">
-                        {editFlavorSlots.map((slot, sIdx) => {
-                          const slotCost = calculateSlotCost(slot);
-                          const currentCat = slot.category || 'todas';
-                          const categoryIngredients = currentCat === 'todas'
-                            ? ingredients
-                            : ingredients.filter(i => i.category === currentCat);
-
-                          return (
-                            <div key={sIdx} className="bg-slate-900 border border-cyan-500/20 rounded-xl p-3 space-y-2.5 text-xs">
-                              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 flex-1">
-                                  <span className="font-bold text-cyan-400 shrink-0">Opción {sIdx + 1}:</span>
-                                  <input
-                                    type="text"
-                                    value={slot.label}
-                                    onChange={e => {
-                                      const val = e.target.value;
-                                      setEditFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, label: val } : s));
-                                    }}
-                                    className="bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1 text-xs font-semibold flex-1 focus:border-cyan-500 focus:outline-none"
-                                    placeholder="Ej. Tipo de Pan, Bola 1, Tipo de Leche"
-                                  />
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] text-slate-400 shrink-0">Categoría:</span>
-                                  <select
-                                    value={currentCat}
-                                    onChange={e => {
-                                      const newCat = e.target.value;
-                                      const catConf = availableIngredientCategories.find(c => c.id === newCat);
-                                      const allowed = newCat === 'todas'
-                                        ? undefined
-                                        : ingredients.filter(i => i.category === newCat).map(i => i.id);
-
-                                      setEditFlavorSlots(prev => prev.map((s, i) => {
-                                        if (i !== sIdx) return s;
-                                        return {
-                                          ...s,
-                                          category: newCat,
-                                          quantity: catConf?.defaultQty || s.quantity,
-                                          unit: (catConf?.defaultUnit as any) || s.unit,
-                                          label: s.label.startsWith('Opción') ? `Opción ${sIdx + 1} (${catConf?.label || 'Elección'})` : s.label,
-                                          allowedIngredientIds: allowed && allowed.length > 0 ? allowed : undefined
-                                        };
-                                      }));
-                                    }}
-                                    className="bg-slate-950 border border-slate-700 text-cyan-300 font-bold rounded-lg px-2 py-1 text-xs focus:border-cyan-500 focus:outline-none"
-                                  >
-                                    {availableIngredientCategories.map(cat => (
-                                      <option key={cat.id} value={cat.id}>
-                                        {cat.label}
-                                      </option>
-                                    ))}
-                                  </select>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditFlavorSlots(prev => prev.filter((_, i) => i !== sIdx).map((s, idx) => ({ ...s, slotIndex: idx })));
-                                    }}
-                                    className="text-rose-400 hover:text-rose-300 font-bold px-2 py-1 hover:bg-rose-500/10 rounded"
-                                    title="Eliminar ranura"
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-slate-400">Porción descontada:</span>
-                                  <input
-                                    type="number"
-                                    step="any"
-                                    value={slot.quantity}
-                                    onChange={e => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      setEditFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, quantity: val } : s));
-                                    }}
-                                    className="w-16 bg-slate-950 border border-slate-700 text-white rounded-lg px-2 py-0.5 text-xs text-center font-bold"
-                                  />
-                                  <select
-                                    value={slot.unit}
-                                    onChange={e => {
-                                      const u = e.target.value as any;
-                                      setEditFlavorSlots(prev => prev.map((s, i) => i === sIdx ? { ...s, unit: u } : s));
-                                    }}
-                                    className="bg-slate-950 border border-slate-700 text-amber-400 font-mono rounded-lg px-1.5 py-0.5 text-xs font-bold"
-                                  >
-                                    <option value="und">und</option>
-                                    <option value="L">L</option>
-                                    <option value="kg">kg</option>
-                                    <option value="ml">ml</option>
-                                    <option value="g">g</option>
-                                  </select>
-                                  <span className="text-emerald-400 font-mono font-bold">
-                                    ~S/ {slotCost.toFixed(2)} / porción
-                                  </span>
-                                </div>
-
-                                <div className="text-[10px] text-slate-400 flex items-center gap-1">
-                                  <span className="text-cyan-400 font-bold">
-                                    {categoryIngredients.length} insumos elegibles:
-                                  </span>
-                                  <span className="truncate max-w-[200px] text-slate-300">
-                                    {categoryIngredients.map(i => i.name.replace(/^(Helado |Pan )/i, '')).slice(0, 3).join(', ')}
-                                    {categoryIngredients.length > 3 ? '...' : ''}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
                   {/* SECCIÓN 2: Personalizaciones Base & Toppings Maestros */}
                   <div className="p-4 bg-slate-950/80 rounded-2xl border border-slate-800 space-y-3.5">
                     <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -2829,23 +2902,32 @@ export const RecipesModule: React.FC = () => {
                             onClick={() => {
                               const tm = toppingsMaster.find(t => t.id === selectedToppingId) || toppingsMaster[0];
                               if (tm) {
+                                const isExclude = tm.actionType === 'exclude';
+                                const displayLabel = isExclude
+                                  ? tm.name.toLowerCase().startsWith('sin ')
+                                    ? tm.name
+                                    : `Sin ${tm.name}`
+                                  : `+ ${tm.name}`;
                                 const alreadyAdded = editQuickModifiers.some(
-                                  m => m.toppingMasterId === tm.id || m.label.toLowerCase() === `+ ${tm.name.toLowerCase()}`
+                                  m =>
+                                    m.toppingMasterId === tm.id ||
+                                    m.label.toLowerCase() === displayLabel.toLowerCase()
                                 );
                                 if (!alreadyAdded) {
                                   setEditQuickModifiers(prev => [
                                     ...prev,
                                     {
-                                      id: `mod-top-${tm.id}`,
-                                      label: `+ ${tm.name}`,
-                                      priceDelta: tm.defaultPriceDelta,
+                                      id: isExclude ? `mod-exc-${tm.id}` : `mod-top-${tm.id}`,
+                                      label: displayLabel,
+                                      actionType: isExclude ? 'exclude' : 'add',
+                                      priceDelta: tm.defaultPriceDelta || 0,
                                       toppingMasterId: tm.id,
                                       ingredientId: tm.ingredientId,
-                                      quantity: tm.portionQuantity,
+                                      quantity: isExclude ? 0 : tm.portionQuantity,
                                       unit: tm.portionUnit,
-                                      hasVariants: tm.hasVariants,
-                                      variantCategory: tm.variantCategory,
-                                      allowedIngredientIds: tm.allowedIngredientIds
+                                      hasVariants: isExclude ? false : tm.hasVariants,
+                                      variantCategory: isExclude ? undefined : tm.variantCategory,
+                                      allowedIngredientIds: isExclude ? undefined : tm.allowedIngredientIds
                                     }
                                   ]);
                                 }
@@ -2870,9 +2952,17 @@ export const RecipesModule: React.FC = () => {
                         </p>
                       ) : (
                         editQuickModifiers.map((mod, idx) => {
-                          const isSinAzucar = mod.id === 'mod-sin-azucar' || mod.label.toLowerCase().includes('sin azucar') || mod.label.toLowerCase().includes('sin azúcar');
-                          const linkedIng = mod.ingredientId ? ingredients.find(i => i.id === mod.ingredientId) : undefined;
-                          const hasPortion = Boolean(mod.quantity && mod.quantity > 0);
+                          const masterTop = mod.toppingMasterId ? toppingsMaster.find(t => t.id === mod.toppingMasterId) : undefined;
+                          const isExcludeMod = mod.actionType === 'exclude' || masterTop?.actionType === 'exclude';
+                          const isSinAzucar =
+                            !isExcludeMod &&
+                            (mod.id === 'mod-sin-azucar' ||
+                              mod.label.toLowerCase().includes('sin azucar') ||
+                              mod.label.toLowerCase().includes('sin azúcar'));
+                          const linkedIng = (mod.ingredientId || masterTop?.ingredientId)
+                            ? ingredients.find(i => i.id === (mod.ingredientId || masterTop?.ingredientId))
+                            : undefined;
+                          const hasPortion = !isExcludeMod && Boolean(mod.quantity && mod.quantity > 0);
                           const catObj = mod.variantCategory ? ingredientCategories.find(c => c.id === mod.variantCategory) : undefined;
 
                           return (
@@ -2882,12 +2972,17 @@ export const RecipesModule: React.FC = () => {
                             >
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-white">{mod.label}</span>
+                                {isExcludeMod && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30">
+                                    🚫 Excluye {linkedIng?.name || 'insumo'} del Kárdex FIFO
+                                  </span>
+                                )}
                                 {isSinAzucar && (
                                   <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 font-bold border border-cyan-500/30">
                                     🚫 Anula consumo de azúcar en almacén
                                   </span>
                                 )}
-                                {mod.hasVariants ? (
+                                {mod.hasVariants && !isExcludeMod ? (
                                   <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30 font-mono">
                                     ✨ Selección en POS: {mod.quantity} {mod.unit} ({catObj ? `${catObj.icon || '🏷️'} ${catObj.name}` : mod.variantCategory || 'Sabor a elección'})
                                   </span>

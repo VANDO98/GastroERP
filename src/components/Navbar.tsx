@@ -2,9 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Menu,
   X,
-  ShoppingCart,
-  Clock,
-  BookOpen,
   Package,
   FileSpreadsheet,
   Smartphone,
@@ -16,15 +13,14 @@ import {
   Settings,
   Building2,
   ClipboardList,
-  Receipt,
   Sparkles,
   FileText,
   Cherry,
   SlidersHorizontal,
-  ChevronRight,
-  Palette
+  Palette,
+  Lock
 } from 'lucide-react';
-import { useApp, BRAND_PALETTES, type BrandColorKey } from '../context/AppContext';
+import { useApp, BRAND_PALETTES, type BrandColorKey, type StaffRole } from '../context/AppContext';
 import { SodaIcon } from './ui/SodaIcons';
 
 export type NavTabType =
@@ -42,6 +38,21 @@ export type NavTabType =
   | 'purchase-orders'
   | 'toppings-master'
   | 'settings';
+
+const ROLE_ALLOWED_TABS: Record<StaffRole, NavTabType[]> = {
+  admin: [
+    'pos', 'kds', 'production', 'recipes', 'combos', 'sales-history', 'ingredients',
+    'purchases-erp', 'purchases-mobile', 'suppliers', 'kardex', 'purchase-orders', 'toppings-master', 'settings'
+  ],
+  caja: ['pos', 'kds', 'sales-history', 'production', 'purchases-mobile'],
+  mozo: ['pos', 'kds'],
+  barra: ['kds', 'production']
+};
+
+export function canAccessTab(role: StaffRole | undefined | null, tab: NavTabType): boolean {
+  if (!role) return true; // LAN abierta sin bloqueo de PIN activo
+  return ROLE_ALLOWED_TABS[role].includes(tab);
+}
 
 interface NavbarProps {
   activeTab: NavTabType;
@@ -73,11 +84,16 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
     toggleTheme,
     brandColor,
     setBrandColor,
-    companyConfig
+    companyConfig,
+    currentUser,
+    logout
   } = useApp();
 
   const isLight = themeMode !== 'dark';
   const [isMegaMenuOpen, setIsMegaMenuOpen] = useState(false);
+  const userRole = currentUser?.role;
+  const canSeeFinancialKpis = !userRole || userRole === 'admin' || userRole === 'caja';
+  const canSeeFoodCost = !userRole || userRole === 'admin';
 
   // Cerrar menú con tecla Escape
   useEffect(() => {
@@ -88,19 +104,13 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Columnas del Mega Menú (Módulos de Ventas y Producción completamente aislados)
-  const menuColumns: MenuColumn[] = [
+  // Columnas del Mega Menú (Módulos de Ventas y Producción aislados, filtrados por rol)
+  const rawMenuColumns: MenuColumn[] = [
     {
       title: 'PRODUCTOS & RECETAS',
       icon: '🥑',
       colorClass: 'text-amber-400 border-amber-500/30',
       items: [
-        {
-          id: 'ingredients',
-          label: 'Insumos & Catálogo',
-          desc: 'Maestro de insumos, unidades y costos base',
-          icon: <Package className="w-4 h-4 text-amber-400" />
-        },
         {
           id: 'recipes',
           label: 'Recetas (BOM) & Food Cost',
@@ -159,8 +169,8 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       items: [
         {
           id: 'ingredients',
-          label: 'Stock de Insumos & Lotes',
-          desc: 'Inventario físico, mínimos y trazabilidad FIFO',
+          label: 'Insumos, Catálogo & Stock',
+          desc: 'Maestro de insumos, mínimos y trazabilidad FIFO',
           icon: <Package className="w-4 h-4 text-cyan-400" />
         },
         {
@@ -204,8 +214,8 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
         },
         {
           id: 'sales-history',
-          label: 'Historial de Ventas',
-          desc: 'Auditoría de tickets, costo de venta y Food Cost real',
+          label: 'Historial de Ventas & Caja Z',
+          desc: 'Auditoría de tickets, COGS y arqueo de turno',
           icon: <SodaIcon name="coin" size={16} />
         }
       ]
@@ -217,19 +227,20 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       items: [
         {
           id: 'settings',
-          label: 'Datos de Empresa & Membrete OC',
-          desc: 'Razón social, RUC, dirección y datos para órdenes',
-          icon: <Settings className="w-4 h-4 text-indigo-400" />
-        },
-        {
-          id: 'settings',
-          label: 'Configuración de Mesas',
-          desc: 'Salón Principal, Terraza, Barra y capacidad',
-          icon: <SlidersHorizontal className="w-4 h-4 text-purple-400" />
+          label: 'Empresa, Mesas & Seguridad',
+          desc: 'Razón social, RUC, zonas del local, PINs y respaldos',
+          icon: <SlidersHorizontal className="w-4 h-4 text-indigo-400" />
         }
       ]
     }
   ];
+
+  const menuColumns: MenuColumn[] = rawMenuColumns
+    .map(col => ({
+      ...col,
+      items: col.items.filter(item => canAccessTab(userRole, item.id))
+    }))
+    .filter(col => col.items.length > 0);
 
   // Identificar el nombre y descripción del módulo actual
   const currentTabTitle = (() => {
@@ -267,12 +278,12 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
         }`}
       >
         {/* Lado Izquierdo: Botón Menú + Logo Empresa + Módulo Activo */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           {/* Botón Hamburguesa */}
           <button
             onClick={() => setIsMegaMenuOpen(prev => !prev)}
             aria-label="Abrir Menú de Navegación"
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-black transition-all active:scale-95 border ${
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-black transition-all active:scale-95 border shrink-0 ${
               isMegaMenuOpen
                 ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/20'
                 : isLight
@@ -287,21 +298,21 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           </button>
 
           {/* Logo y Razón Social */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-400 flex items-center justify-center shadow-md font-black text-base text-slate-950 shrink-0">
               <SodaIcon name="cup" size={22} />
             </div>
-            <div className="hidden md:block">
+            <div className="hidden md:block min-w-0">
               <div className="flex items-center gap-1.5 leading-tight">
-                <h1 className="font-black text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                  {companyConfig?.tradeName || 'Sabor & Fruta'}
+                <h1 className="font-black text-sm tracking-tight text-slate-900 dark:text-white max-w-[140px] lg:max-w-[200px] 2xl:max-w-none truncate">
+                  {companyConfig?.tradeName || 'GastroERP'}
                 </h1>
-                <span className="text-[9px] uppercase font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  Carabayllo
+                <span className="hidden xl:inline-flex text-[9px] uppercase font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
+                  ERP Local
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                RUC {companyConfig?.ruc || '20608945123'}
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                RUC {companyConfig?.ruc || '00000000000'}
               </p>
             </div>
           </div>
@@ -316,77 +327,97 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           </div>
         </div>
 
-        {/* Centro: Accesos Directos Operativos de Alta Frecuencia (Piso de Ventas & Barra) */}
+        {/* Centro: Accesos Directos Operativos de Alta Frecuencia (filtrados por rol) */}
         <nav className={`hidden sm:flex items-center p-1 rounded-2xl border gap-1 ${
           isLight ? 'bg-slate-200/80 border-slate-300' : 'bg-slate-900/60 border-slate-800'
         }`}>
-          {/* POS Mesas */}
-          <button
-            onClick={() => setActiveTab('pos')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
-              activeTab === 'pos'
-                ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
-                : isLight
-                ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-            }`}
-          >
-            <SodaIcon name="table" size={16} />
-            <span>POS Mesas</span>
-          </button>
+          {canAccessTab(userRole, 'pos') && (
+            <button
+              onClick={() => setActiveTab('pos')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+                activeTab === 'pos'
+                  ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
+                  : isLight
+                  ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+              }`}
+            >
+              <SodaIcon name="table" size={16} />
+              <span>POS Mesas</span>
+            </button>
+          )}
 
-          {/* KDS Barra */}
-          <button
-            onClick={() => setActiveTab('kds')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
-              activeTab === 'kds'
-                ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
-                : isLight
-                ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-            }`}
-          >
-            <SodaIcon name="blender" size={16} />
-            <span>KDS Barra</span>
-            {kdsOrders.length > 0 && (
-              <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center font-mono animate-bounce font-bold">
-                {kdsOrders.length}
-              </span>
-            )}
-          </button>
+          {canAccessTab(userRole, 'kds') && (
+            <button
+              onClick={() => setActiveTab('kds')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+                activeTab === 'kds'
+                  ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
+                  : isLight
+                  ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+              }`}
+            >
+              <SodaIcon name="blender" size={16} />
+              <span>KDS Barra</span>
+              {kdsOrders.length > 0 && (
+                <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center font-mono animate-bounce font-bold">
+                  {kdsOrders.length}
+                </span>
+              )}
+            </button>
+          )}
 
-          {/* Producción / Rescate */}
-          <button
-            onClick={() => setActiveTab('production')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
-              activeTab === 'production'
-                ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
-                : isLight
-                ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-            }`}
-          >
-            <SodaIcon name="fruit-fresh" size={16} />
-            <span className="hidden sm:inline">Producción</span>
-          </button>
+          {canAccessTab(userRole, 'production') && (
+            <button
+              onClick={() => setActiveTab('production')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+                activeTab === 'production'
+                  ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
+                  : isLight
+                  ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+              }`}
+            >
+              <SodaIcon name="fruit-fresh" size={16} />
+              <span className="hidden sm:inline">Producción</span>
+            </button>
+          )}
+
+          {canAccessTab(userRole, 'sales-history') && (
+            <button
+              onClick={() => setActiveTab('sales-history')}
+              className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+                activeTab === 'sales-history'
+                  ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30'
+                  : isLight
+                  ? 'text-slate-700 hover:text-slate-900 hover:bg-slate-300/70'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+              }`}
+            >
+              <SodaIcon name="coin" size={16} />
+              <span>Ventas & Caja</span>
+            </button>
+          )}
         </nav>
 
         {/* Lado Derecho: Configuración + Switch Día/Noche + KPIs Rápidos */}
-        <div className="flex items-center gap-2">
-          {/* Botón directo a Configuración */}
-          <button
-            onClick={() => setActiveTab('settings')}
-            title="Configuración General & Mesas"
-            className={`p-2 rounded-xl border flex items-center justify-center transition-all ${
-              activeTab === 'settings'
-                ? 'bg-indigo-600 text-white border-indigo-500'
-                : isLight
-                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canAccessTab(userRole, 'settings') && (
+            <button
+              onClick={() => setActiveTab('settings')}
+              title="Configuración General & Mesas"
+              className={`p-2 rounded-xl border flex items-center justify-center transition-all ${
+                activeTab === 'settings'
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : isLight
+                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                  : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Switch Noche / Día / Papel & Tinta */}
           <button
@@ -427,7 +458,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           {/* Selector rápido de color frutal en Tema Papel & Tinta */}
           {themeMode === 'paper' && (
             <div
-              className="hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-[#231e16]/30 bg-[#fffdf6]"
+              className="hidden lg:flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-[#231e16]/30 bg-[#fffdf6]"
               title="Color de marca frutal"
             >
               {(Object.keys(BRAND_PALETTES) as BrandColorKey[]).map(key => {
@@ -451,29 +482,54 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
             </div>
           )}
 
-          {/* KPIs de Hoy */}
-          <div className={`hidden xl:flex items-center gap-3 border px-3 py-1.5 rounded-xl text-xs ${
-            isLight
-              ? 'bg-slate-100/90 border-slate-200 text-slate-700'
-              : 'bg-slate-900/60 border-slate-800 text-slate-300'
-          }`}>
-            <div className="flex items-center gap-1">
-              <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>Tickets:</span>
-              <span className={`font-bold font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>{ordersCountToday}</span>
+          {currentUser && (
+            <button
+              type="button"
+              onClick={logout}
+              title={`Sesión: ${currentUser.name} (${currentUser.role}). Clic para bloquear pantalla`}
+              className={`px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 text-[11px] font-bold transition-all shrink-0 cursor-pointer ${
+                isLight
+                  ? 'bg-slate-100 hover:bg-rose-50 text-slate-800 hover:text-rose-700 border-slate-300 hover:border-rose-300'
+                  : 'bg-slate-900 hover:bg-rose-950/60 text-slate-200 hover:text-rose-300 border-slate-700 hover:border-rose-500/40'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5 text-orange-500" />
+              <span className="hidden xl:inline max-w-[90px] truncate">{currentUser.name}</span>
+              <span className="px-1.5 py-0.2 rounded bg-orange-500/15 text-orange-600 dark:text-orange-400 font-mono text-[9px] uppercase">
+                {currentUser.role}
+              </span>
+            </button>
+          )}
+
+          {/* KPIs de Hoy (visibles únicamente para Admin/Caja o LAN abierta) */}
+          {canSeeFinancialKpis && (
+            <div className={`hidden 2xl:flex items-center gap-3 border px-3 py-1.5 rounded-xl text-xs ${
+              isLight
+                ? 'bg-slate-100/90 border-slate-200 text-slate-700'
+                : 'bg-slate-900/60 border-slate-800 text-slate-300'
+            }`}>
+              <div className="flex items-center gap-1">
+                <Zap className="w-3.5 h-3.5 text-amber-500" />
+                <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>Tickets:</span>
+                <span className={`font-bold font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>{ordersCountToday}</span>
+              </div>
+              <div className={`w-px h-3 ${isLight ? 'bg-slate-300' : 'bg-slate-800'}`}></div>
+              <div className="flex items-center gap-1">
+                <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>Ventas:</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">S/ {totalSalesToday.toFixed(2)}</span>
+              </div>
+              {canSeeFoodCost && (
+                <>
+                  <div className={`w-px h-3 ${isLight ? 'bg-slate-300' : 'bg-slate-800'}`}></div>
+                  <div className="flex items-center gap-1">
+                    <TrendingUp className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                    <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>FC:</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">{averageFoodCostToday}%</span>
+                  </div>
+                </>
+              )}
             </div>
-            <div className={`w-px h-3 ${isLight ? 'bg-slate-300' : 'bg-slate-800'}`}></div>
-            <div className="flex items-center gap-1">
-              <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>Ventas:</span>
-              <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">S/ {totalSalesToday.toFixed(2)}</span>
-            </div>
-            <div className={`w-px h-3 ${isLight ? 'bg-slate-300' : 'bg-slate-800'}`}></div>
-            <div className="flex items-center gap-1">
-              <TrendingUp className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-              <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>FC:</span>
-              <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">{averageFoodCostToday}%</span>
-            </div>
-          </div>
+          )}
         </div>
       </header>
 
@@ -492,10 +548,14 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
                   <Menu className="w-5 h-5 stroke-[2.5]" />
                 </div>
                 <div>
-                  <h2 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2 flex-wrap">
                     <span>Navegación del Sistema ERP</span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                      Sabor & Fruta Carabayllo
+                    <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                      isLight
+                        ? 'bg-amber-200/80 text-amber-950 border-amber-400 font-bold'
+                        : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                    }`}>
+                      {companyConfig?.tradeName || 'GastroERP'}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-400">
@@ -580,10 +640,10 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
             }`}>
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span>ERP Sabor & Fruta • Arquitectura Multicapa (Ventas, Producción y Logística Aisladas)</span>
+                <span>GastroERP • Arquitectura Multicapa (Ventas, Producción y Logística Aisladas)</span>
               </div>
               <span className="font-mono text-[11px]">
-                {companyConfig?.address || 'Av. Universitaria 4520, Carabayllo'}
+                {companyConfig?.address || 'Dirección no configurada'}
               </span>
             </div>
           </div>
