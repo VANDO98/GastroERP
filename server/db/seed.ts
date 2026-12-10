@@ -1,4 +1,4 @@
-import { db } from './database.js';
+import { getDb } from './database.js';
 import { initialMenuConfig } from '../../src/data/menuConfig.js';
 import { initialIngredients } from '../../src/data/initialInventory.js';
 import { initialSuppliers } from '../../src/data/initialSuppliers.js';
@@ -10,6 +10,7 @@ import { initialDetailedInvoices } from '../../src/data/initialInvoices.js';
 import { initialPurchaseOrders } from '../../src/data/initialPurchaseOrders.js';
 
 export function seedDatabaseIfEmpty() {
+  const db = getDb();
   // Comprobar si ya existe menú configurado
   const menuRow = db.prepare('SELECT id FROM menu_config WHERE id = ?').get('current');
   if (menuRow) {

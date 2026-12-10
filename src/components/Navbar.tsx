@@ -18,7 +18,8 @@ import {
   Cherry,
   SlidersHorizontal,
   Palette,
-  Lock
+  Lock,
+  BarChart3
 } from 'lucide-react';
 import { useApp, BRAND_PALETTES, type BrandColorKey, type StaffRole } from '../context/AppContext';
 import { SodaIcon } from './ui/SodaIcons';
@@ -30,6 +31,7 @@ export type NavTabType =
   | 'recipes'
   | 'combos'
   | 'sales-history'
+  | 'reports'
   | 'ingredients'
   | 'purchases-erp'
   | 'purchases-mobile'
@@ -41,7 +43,7 @@ export type NavTabType =
 
 const ROLE_ALLOWED_TABS: Record<StaffRole, NavTabType[]> = {
   admin: [
-    'pos', 'kds', 'production', 'recipes', 'combos', 'sales-history', 'ingredients',
+    'pos', 'kds', 'production', 'recipes', 'combos', 'sales-history', 'reports', 'ingredients',
     'purchases-erp', 'purchases-mobile', 'suppliers', 'kardex', 'purchase-orders', 'toppings-master', 'settings'
   ],
   caja: ['pos', 'kds', 'sales-history', 'production', 'purchases-mobile'],
@@ -217,6 +219,12 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           label: 'Historial de Ventas & Caja Z',
           desc: 'Auditoría de tickets, COGS y arqueo de turno',
           icon: <SodaIcon name="coin" size={16} />
+        },
+        {
+          id: 'reports',
+          label: 'Reportes & Analítica',
+          desc: 'Ingeniería de menú, demanda ABC, stock mínimo y descarga Excel/CSV/PDF',
+          icon: <BarChart3 className="w-4 h-4 text-orange-400" />
         }
       ]
     },
@@ -258,6 +266,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       case 'purchases-mobile': return { name: 'Compras Rápidas (Móvil)', icon: '📱', group: 'Compras' };
       case 'suppliers': return { name: 'Proveedores', icon: '🏢', group: 'Compras' };
       case 'sales-history': return { name: 'Historial de Ventas', icon: '🧾', group: 'Ventas' };
+      case 'reports': return { name: 'Reportes & Analítica', icon: '📊', group: 'Analítica' };
       case 'settings': return { name: 'Configuración General & Mesas', icon: '⚙️', group: 'Sistema' };
       default: return { name: 'ERP Sabor & Fruta', icon: '🥤', group: 'General' };
     }
@@ -535,12 +544,12 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
 
       {/* MEGA MENÚ DESPLEGABLE CON MÓDULOS AISLADOS (TRES RAYITAS ≡) */}
       {isMegaMenuOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 flex flex-col items-center justify-start p-3 sm:p-6">
-          <div className={`w-full max-w-7xl rounded-3xl border shadow-2xl overflow-hidden flex flex-col ${
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 flex items-center justify-center p-2 sm:p-6">
+          <div className={`w-full max-w-7xl max-h-[calc(100vh-1rem)] sm:max-h-[calc(100vh-3rem)] rounded-3xl border shadow-2xl overflow-hidden flex flex-col ${
             isLight ? 'bg-white border-slate-300 text-slate-800' : 'bg-slate-900 border-slate-800 text-slate-100'
           }`}>
             {/* Header del Mega Menú */}
-            <div className={`p-4 sm:p-5 border-b flex items-center justify-between ${
+            <div className={`p-4 sm:p-5 border-b flex items-center justify-between shrink-0 ${
               isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
             }`}>
               <div className="flex items-center gap-3">
@@ -578,7 +587,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
             </div>
 
             {/* Grid de Columnas (Módulos Aislados) */}
-            <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 sm:gap-5">
               {menuColumns.map((col, cIdx) => (
                 <div
                   key={cIdx}
@@ -635,7 +644,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
             </div>
 
             {/* Pie del Mega Menú */}
-            <div className={`p-3.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
+            <div className={`p-3.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
               isLight ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-slate-950 text-slate-400 border-slate-800'
             }`}>
               <div className="flex items-center gap-2">

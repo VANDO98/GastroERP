@@ -37,13 +37,21 @@ import { initialTablesConfig } from '../data/initialTablesConfig';
 import {
   socket,
   fetchBootstrap,
+  fetchVaultStatus,
+  setupVaultApi,
+  unlockVaultApi,
+  lockVaultApi,
+  resetAdminPinWithVaultApi,
   fetchAuthStatus,
   loginWithPinApi,
+  type LoginStaffOption,
+  logoutApi,
   setAuthToken,
   reconnectSocketWithToken,
   saveAuthConfigApi,
   saveCompanyConfig,
   saveMenuConfig,
+  toggleProductActiveApi,
   saveIngredients,
   saveTables,
   patchTable,
@@ -194,6 +202,7 @@ interface AppContextType {
   ingredients: Ingredient[];
   updateIngredientStock: (id: string, delta: number) => void;
   updateIngredient: (updated: Ingredient) => void;
+  applySuggestedStockLevels: (updates: Array<{ ingredientId: string; minStock?: number; maxStock?: number | null }>) => void;
   addIngredient: (newIng: Omit<Ingredient, 'id' | 'batches'> & { initialUnitCost?: number }) => void;
   customIngredientCategories: string[];
   ingredientCategories: IngredientCategory[];
@@ -318,7 +327,23 @@ interface AppContextType {
   disposablesCostToday: number; // Costo real de descartables descontados hoy
   disposablesRevenueToday: number; // Cobrado en descartables hoy
 
-  // Estado de Inicialización, Seguridad y Conexión con SQLite
+  // Estado de Bóveda, Seguridad y Conexión con SQLite
+  vaultChecking: boolean;
+  vaultInitialized: boolean;
+  vaultUnlocked: boolean;
+  vaultHasPlainDb: boolean;
+  vaultIsLocalClient: boolean;
+  vaultLockedOutSeconds: number;
+  setupVault: (masterPassword: string) => Promise<{
+    recoveryCode: string;
+    migratedFromPlain: boolean;
+    backupFolder: string | null;
+  }>;
+  completeVaultSetup: () => void;
+  unlockVault: (secret: string, mode: 'master' | 'recovery') => Promise<void>;
+  lockVault: () => Promise<void>;
+  resetAdminPinWithVault: (masterPassword: string, newPin: string) => Promise<void>;
+  hasDefaultDemoPins: boolean;
   isInitialLoading: boolean;
   syncError: string | null;
   saveError: string | null;
@@ -327,7 +352,8 @@ interface AppContextType {
   authChecking: boolean;
   authRequirePin: boolean;
   currentUser: AuthUser | null;
-  loginWithPin: (pin: string) => Promise<void>;
+  loginUsers: LoginStaffOption[];
+  loginWithPin: (userId: string, pin: string) => Promise<void>;
   logout: () => void;
   setRequireAuthConfig: (enable: boolean) => Promise<void>;
 
@@ -420,13 +446,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cashShifts, setCashShifts] = useState<CashShift[]>([]);
   const [kdsRecallHistory, setKdsRecallHistory] = useState<Array<{ tableId: string; previousItems: OrderItem[]; previousStatus: TableStatus }>>([]);
 
-  // Estado de inicialización, autenticación y sincronización centralizada
+  // Estado de Bóveda SQLCipher, autenticación y sincronización centralizada
+  const [vaultChecking, setVaultChecking] = useState<boolean>(true);
+  const [vaultInitialized, setVaultInitialized] = useState<boolean>(false);
+  const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(false);
+  const [vaultHasPlainDb, setVaultHasPlainDb] = useState<boolean>(false);
+  const [vaultIsLocalClient, setVaultIsLocalClient] = useState<boolean>(true);
+  const [vaultLockedOutSeconds, setVaultLockedOutSeconds] = useState<number>(0);
+  const [hasDefaultDemoPins, setHasDefaultDemoPins] = useState<boolean>(false);
+  const vaultUnlockedRef = React.useRef<boolean>(false);
+  const inSetupFlowRef = React.useRef<boolean>(false);
+
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [authRequirePin, setAuthRequirePin] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [loginUsers, setLoginUsers] = useState<LoginStaffOption[]>([]);
 
   const dismissSaveError = React.useCallback(() => setSaveError(null), []);
 
@@ -491,10 +528,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [syncWithServer]);
 
   const loginWithPin = React.useCallback(
-    async (pin: string) => {
-      const res = await loginWithPinApi(pin);
-      setAuthToken(res.token);
+    async (userId: string, pin: string) => {
+      const res = await loginWithPinApi(userId, pin);
+      setAuthToken(null);
       setCurrentUser(res.user);
+      setHasDefaultDemoPins(Boolean(res.isDemoPin));
       setAuthChecking(false);
       reconnectSocketWithToken();
       retrySync();
@@ -507,11 +545,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
     setAuthRequirePin(true);
     reconnectSocketWithToken();
+    void logoutApi()
+      .catch(() => {})
+      .finally(() => {
+        void fetchAuthStatus()
+          .then(status => {
+            if (status.loginUsers) {
+              setLoginUsers(status.loginUsers);
+            }
+          })
+          .catch(() => {});
+      });
   }, []);
 
   const setRequireAuthConfig = React.useCallback(async (enable: boolean) => {
     await saveAuthConfigApi(enable);
     setAuthRequirePin(enable);
+  }, []);
+
+  const runAuthAndBootstrapRef = React.useRef<() => void>(() => {});
+
+  const setupVault = React.useCallback(async (masterPassword: string) => {
+    inSetupFlowRef.current = true;
+    try {
+      const res = await setupVaultApi(masterPassword);
+      setVaultInitialized(true);
+      setVaultHasPlainDb(false);
+      return {
+        recoveryCode: res.recoveryCode,
+        migratedFromPlain: res.migratedFromPlain,
+        backupFolder: res.backupFolder
+      };
+    } catch (err) {
+      inSetupFlowRef.current = false;
+      throw err;
+    }
+  }, []);
+
+  const completeVaultSetup = React.useCallback(() => {
+    inSetupFlowRef.current = false;
+    vaultUnlockedRef.current = true;
+    setVaultInitialized(true);
+    setVaultUnlocked(true);
+    setAuthChecking(true);
+    setIsInitialLoading(true);
+    reconnectSocketWithToken();
+    runAuthAndBootstrapRef.current();
+  }, []);
+
+  const unlockVault = React.useCallback(async (secret: string, mode: 'master' | 'recovery') => {
+    await unlockVaultApi(secret, mode);
+    vaultUnlockedRef.current = true;
+    setVaultInitialized(true);
+    setVaultUnlocked(true);
+    setVaultLockedOutSeconds(0);
+    setAuthChecking(true);
+    setIsInitialLoading(true);
+    reconnectSocketWithToken();
+    runAuthAndBootstrapRef.current();
+  }, []);
+
+  const lockVault = React.useCallback(async () => {
+    await lockVaultApi();
+    vaultUnlockedRef.current = false;
+    setVaultUnlocked(false);
+    setCurrentUser(null);
+    setAuthToken(null);
+    setIsInitialLoading(false);
+  }, []);
+
+  const resetAdminPinWithVault = React.useCallback(async (masterPassword: string, newPin: string) => {
+    await resetAdminPinWithVaultApi(masterPassword, newPin);
+    setHasDefaultDemoPins(false);
   }, []);
 
   useEffect(() => {
@@ -522,16 +627,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuthChecking(false);
       setIsInitialLoading(false);
     };
+    const onVaultLocked = () => {
+      vaultUnlockedRef.current = false;
+      setVaultUnlocked(false);
+      setCurrentUser(null);
+      setAuthToken(null);
+      setAuthChecking(false);
+      setIsInitialLoading(false);
+    };
     window.addEventListener('gastro:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('gastro:unauthorized', onUnauthorized);
+    window.addEventListener('gastro:vault-locked', onVaultLocked);
+    return () => {
+      window.removeEventListener('gastro:unauthorized', onUnauthorized);
+      window.removeEventListener('gastro:vault-locked', onVaultLocked);
+    };
   }, []);
 
   useEffect(() => {
     let isMounted = true;
     let retryTimer: any = null;
+    let periodicRunning = false;
 
     const periodicSync = () => {
-      syncWithServer();
+      if (vaultUnlockedRef.current) {
+        syncWithServer();
+      }
       if (isMounted) {
         retryTimer = setTimeout(periodicSync, 5000);
       }
@@ -539,35 +659,124 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const startBootstrapAndSync = () => {
       syncWithServer();
-      socket.on('connect', syncWithServer);
-      retryTimer = setTimeout(periodicSync, 5000);
+      if (!periodicRunning) {
+        periodicRunning = true;
+        retryTimer = setTimeout(periodicSync, 5000);
+      }
     };
 
-    // Verificar primero el estado de seguridad antes de pedir /bootstrap
-    fetchAuthStatus()
-      .then(status => {
-        if (!isMounted) return;
-        setAuthRequirePin(status.requireAuth);
-        if (status.authenticated && status.user) {
-          setCurrentUser(status.user);
-        } else {
-          setCurrentUser(null);
-        }
-        setAuthChecking(false);
+    const runAuthAndBootstrap = () => {
+      fetchAuthStatus()
+        .then(status => {
+          if (!isMounted) return;
+          setAuthRequirePin(status.requireAuth);
+          setHasDefaultDemoPins(Boolean(status.hasDefaultDemoPins));
+          setLoginUsers(status.loginUsers || []);
+          if (status.authenticated && status.user) {
+            setCurrentUser(status.user);
+          } else {
+            setCurrentUser(null);
+          }
+          setAuthChecking(false);
 
-        if (status.requireAuth && !status.authenticated) {
-          setAuthToken(null);
+          if (status.requireAuth && !status.authenticated) {
+            setAuthToken(null);
+            setIsInitialLoading(false);
+            return;
+          }
+          startBootstrapAndSync();
+        })
+        .catch(() => {
+          if (!isMounted) return;
+          setAuthChecking(false);
+          if (vaultUnlockedRef.current) {
+            startBootstrapAndSync();
+          }
+        });
+    };
+
+    runAuthAndBootstrapRef.current = runAuthAndBootstrap;
+
+    // Verificar primero el estado de la Bóveda SQLCipher antes de consultar usuarios o /bootstrap
+    fetchVaultStatus()
+      .then(vStatus => {
+        if (!isMounted) return;
+        setVaultInitialized(vStatus.initialized);
+        setVaultHasPlainDb(vStatus.hasPlainDb);
+        setVaultIsLocalClient(vStatus.isLocalClient);
+        setVaultLockedOutSeconds(vStatus.lockedOutSeconds);
+        vaultUnlockedRef.current = vStatus.unlocked;
+        setVaultUnlocked(vStatus.unlocked);
+        setVaultChecking(false);
+
+        if (!vStatus.unlocked) {
+          setAuthChecking(false);
           setIsInitialLoading(false);
           return;
         }
-        startBootstrapAndSync();
+        runAuthAndBootstrap();
       })
       .catch(() => {
         if (!isMounted) return;
-        // Fallback si el servidor aún está despertando: intentar flujo normal de reintento
+        setVaultChecking(false);
         setAuthChecking(false);
-        startBootstrapAndSync();
+        setIsInitialLoading(false);
+        setSyncError('No se pudo conectar con el servidor ERP en el puerto configurado.');
       });
+
+    const handleSocketConnect = () => {
+      if (vaultUnlockedRef.current) {
+        syncWithServer();
+      }
+    };
+
+    const handleVaultUnlocked = () => {
+      // No interrumpir si esta pestaña está mostrando el Código de Recuperación en setup inicial
+      if (vaultUnlockedRef.current || inSetupFlowRef.current) return;
+      fetchVaultStatus()
+        .then(vStatus => {
+          if (!isMounted) return;
+          setVaultInitialized(vStatus.initialized);
+          setVaultHasPlainDb(vStatus.hasPlainDb);
+          if (vStatus.unlocked) {
+            vaultUnlockedRef.current = true;
+            setVaultUnlocked(true);
+            setAuthChecking(true);
+            setIsInitialLoading(true);
+            runAuthAndBootstrap();
+          }
+        })
+        .catch(() => {});
+    };
+
+    const handleVaultLockedSocket = () => {
+      vaultUnlockedRef.current = false;
+      setVaultUnlocked(false);
+      setCurrentUser(null);
+      setAuthToken(null);
+      setIsInitialLoading(false);
+    };
+
+    const handleSessionRevokedSocket = () => {
+      setAuthToken(null);
+      setCurrentUser(null);
+      setAuthRequirePin(true);
+      setAuthChecking(false);
+      setIsInitialLoading(false);
+      void fetchAuthStatus()
+        .then(status => {
+          if (!isMounted) return;
+          if (status.loginUsers) {
+            setLoginUsers(status.loginUsers);
+          }
+        })
+        .catch(() => {});
+    };
+
+    socket.on('connect', handleSocketConnect);
+    socket.on('vault:unlocked', handleVaultUnlocked);
+    socket.on('vault:locked', handleVaultLockedSocket);
+    socket.on('auth:session-revoked', handleSessionRevokedSocket);
 
     // Escuchar eventos en vivo emitidos desde otros dispositivos en la red local
     const handleTablesUpdated = (updatedTables: TableOrder[]) => {
@@ -661,7 +870,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       isMounted = false;
       if (retryTimer) clearTimeout(retryTimer);
-      socket.off('connect', syncWithServer);
+      socket.off('connect', handleSocketConnect);
+      socket.off('vault:unlocked', handleVaultUnlocked);
+      socket.off('vault:locked', handleVaultLockedSocket);
+      socket.off('auth:session-revoked', handleSessionRevokedSocket);
       socket.off('tables:updated', handleTablesUpdated);
       socket.off('order:created', handleOrderCreated);
       socket.off('ingredients:updated', handleIngredientsUpdated);
@@ -711,6 +923,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIngredients(prev => {
       const next = prev.map(item => (item.id === updated.id ? updated : item));
       persistSafe(saveIngredients(next), 'sincronizar datos con SQLite');
+      return next;
+    });
+  };
+
+  const applySuggestedStockLevels = (
+    updates: Array<{ ingredientId: string; minStock?: number; maxStock?: number | null }>
+  ) => {
+    if (!updates || updates.length === 0) return;
+    const map = new Map(updates.map(u => [u.ingredientId, u]));
+    const now = new Date().toISOString();
+    setIngredients(prev => {
+      const next = prev.map(item => {
+        const upd = map.get(item.id);
+        if (!upd) return item;
+        return {
+          ...item,
+          minStock: upd.minStock !== undefined ? upd.minStock : item.minStock,
+          maxStock: upd.maxStock !== undefined ? upd.maxStock : item.maxStock,
+          lastUpdated: now
+        };
+      });
+      persistSafe(saveIngredients(next), 'aplicar niveles de stock sugeridos');
       return next;
     });
   };
@@ -844,7 +1078,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         icon: cat.icon || '🏷️',
         defaultUnit: cat.defaultUnit || 'und',
         defaultQty: Number(cat.defaultQty) || 1,
-        isSlotCategory: Boolean(cat.isSlotCategory)
+        isSlotCategory: Boolean(cat.isSlotCategory),
+        defaultLeadTimeDays: cat.defaultLeadTimeDays ?? null,
+        defaultShelfLifeDays: cat.defaultShelfLifeDays ?? null
       };
     }
 
@@ -1004,6 +1240,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Enviar comanda a preparación (Cocina / Barra)
   const sendTableToKitchen = (tableId: string) => {
+    if (!cashShifts.some(s => s.status === 'abierto')) {
+      setSaveError('Caja cerrada: abre un turno de caja en Historial de Ventas & Caja Z antes de emitir órdenes.');
+      return;
+    }
     setTables(prev => {
       const updatedTables = prev.map(tbl => {
         if (tbl.tableId === tableId) {
@@ -1248,6 +1488,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto',
     options?: CheckoutOptions
   ): Order => {
+    if (!activeCashShift) {
+      setSaveError('Caja cerrada: abre un turno de caja en Historial de Ventas & Caja Z antes de emitir órdenes.');
+      throw new Error('Caja cerrada: abre un turno de caja antes de cobrar.');
+    }
     const targetTable = tables.find(t => t.tableId === tableId);
     if (!targetTable || (targetTable.items.length === 0 && targetTable.manualDisposables.length === 0)) {
       throw new Error('Mesa vacía');
@@ -1911,22 +2155,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Activar o pausar producto rápidamente (Modo 86 / Agotado hoy)
   const toggleProductActive = (productId: string) => {
-    setMenuConfig(prev => {
-      const next: MenuConfig = {
-        ...prev,
-        lines: prev.lines.map(line => ({
-          ...line,
-          categories: line.categories.map(cat => ({
-            ...cat,
-            products: cat.products.map(p =>
-              p.id === productId ? { ...p, isActive: p.isActive === false ? true : false } : p
-            )
-          }))
+    const targetProduct = menuConfig.lines
+      .flatMap(l => l.categories.flatMap(c => c.products))
+      .find(p => p.id === productId);
+    if (!targetProduct) return;
+    const nextActive = targetProduct.isActive === false ? true : false;
+    setMenuConfig(prev => ({
+      ...prev,
+      lines: prev.lines.map(line => ({
+        ...line,
+        categories: line.categories.map(cat => ({
+          ...cat,
+          products: cat.products.map(p => (p.id === productId ? { ...p, isActive: nextActive } : p))
         }))
-      };
-      persistSafe(saveMenuConfig(next), 'actualizar disponibilidad de carta');
-      return next;
-    });
+      }))
+    }));
+    persistSafe(toggleProductActiveApi(productId, nextActive), 'actualizar disponibilidad de carta');
   };
 
   // Gestión de Caja y Arqueo Z
@@ -2597,6 +2841,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ingredients,
         updateIngredientStock,
         updateIngredient,
+        applySuggestedStockLevels,
         addIngredient,
         customIngredientCategories,
         ingredientCategories,
@@ -2666,6 +2911,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         averageFoodCostToday,
         disposablesCostToday,
         disposablesRevenueToday,
+        vaultChecking,
+        vaultInitialized,
+        vaultUnlocked,
+        vaultHasPlainDb,
+        vaultIsLocalClient,
+        vaultLockedOutSeconds,
+        setupVault,
+        completeVaultSetup,
+        unlockVault,
+        lockVault,
+        resetAdminPinWithVault,
+        hasDefaultDemoPins,
         isInitialLoading,
         syncError,
         saveError,
@@ -2674,6 +2931,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authChecking,
         authRequirePin,
         currentUser,
+        loginUsers,
         loginWithPin,
         logout,
         setRequireAuthConfig,

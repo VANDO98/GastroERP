@@ -3,6 +3,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { Navbar, canAccessTab } from './components/Navbar';
 import type { NavTabType } from './components/Navbar';
 import { PinLockScreen } from './components/PinLockScreen';
+import { VaultUnlockScreen } from './components/VaultUnlockScreen';
 import { ShoppingCart, Clock, Layers, Receipt, Database, RefreshCw, AlertTriangle, X } from 'lucide-react';
 
 const PosModule = lazy(() => import('./components/PosModule').then(m => ({ default: m.PosModule })));
@@ -22,6 +23,9 @@ const CombosModule = lazy(() => import('./components/CombosModule').then(m => ({
 const SalesHistoryModule = lazy(() =>
   import('./components/SalesHistoryModule').then(m => ({ default: m.SalesHistoryModule }))
 );
+const ReportsModule = lazy(() =>
+  import('./components/ReportsModule').then(m => ({ default: m.ReportsModule }))
+);
 const PurchaseOrdersModule = lazy(() =>
   import('./components/PurchaseOrdersModule').then(m => ({ default: m.PurchaseOrdersModule }))
 );
@@ -34,6 +38,16 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<NavTabType>('pos');
   const {
     themeMode,
+    vaultChecking,
+    vaultInitialized,
+    vaultUnlocked,
+    vaultHasPlainDb,
+    vaultIsLocalClient,
+    vaultLockedOutSeconds,
+    setupVault,
+    completeVaultSetup,
+    unlockVault,
+    resetAdminPinWithVault,
     isInitialLoading,
     syncError,
     saveError,
@@ -42,6 +56,7 @@ function AppContent() {
     authChecking,
     authRequirePin,
     currentUser,
+    loginUsers,
     loginWithPin,
     companyConfig
   } = useApp();
@@ -53,19 +68,38 @@ function AppContent() {
     }
   }, [currentUser, activeTab]);
 
+  // Pantalla de Bóveda SQLCipher (Migración / Desbloqueo en RAM)
+  if (!vaultChecking && !vaultUnlocked && !syncError) {
+    return (
+      <VaultUnlockScreen
+        initialized={vaultInitialized}
+        hasPlainDb={vaultHasPlainDb}
+        isLocalClient={vaultIsLocalClient}
+        lockedOutSeconds={vaultLockedOutSeconds}
+        themeMode={themeMode}
+        onSetupVault={setupVault}
+        onUnlockVault={unlockVault}
+        onCompleteSetup={completeVaultSetup}
+      />
+    );
+  }
+
   // Pantalla de bloqueo por PIN si está habilitada la autenticación
   if (!authChecking && authRequirePin && !currentUser) {
     return (
       <PinLockScreen
         tradeName={companyConfig?.tradeName}
         themeMode={themeMode}
+        isLocalClient={vaultIsLocalClient}
+        users={loginUsers}
         onLogin={loginWithPin}
+        onResetAdminPin={resetAdminPinWithVault}
       />
     );
   }
 
   // Pantalla de arranque y conexión con SQLite
-  if (authChecking || isInitialLoading) {
+  if (vaultChecking || authChecking || isInitialLoading) {
     return (
       <div className={`h-screen w-screen flex flex-col items-center justify-center p-6 select-none ${
         isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100'
@@ -155,12 +189,13 @@ function AppContent() {
       {/* Contenedor dinámico con carga diferida por módulo */}
       <main className="flex-1 flex flex-col overflow-hidden min-h-0 pb-14 sm:pb-0">
         <Suspense fallback={lazyFallback}>
-          {activeTab === 'pos' && <PosModule />}
+          {activeTab === 'pos' && <PosModule onNavigateToCash={() => setActiveTab('sales-history')} />}
           {activeTab === 'kds' && <KdsModule />}
           {activeTab === 'recipes' && <RecipesModule />}
           {activeTab === 'toppings-master' && <ToppingsMasterModule />}
           {activeTab === 'combos' && <CombosModule />}
           {activeTab === 'sales-history' && <SalesHistoryModule />}
+          {activeTab === 'reports' && <ReportsModule />}
           {activeTab === 'ingredients' && <IngredientsModule onNavigateKardex={() => setActiveTab('kardex')} />}
           {activeTab === 'kardex' && <KardexModule />}
           {activeTab === 'purchase-orders' && <PurchaseOrdersModule />}

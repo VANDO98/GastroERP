@@ -22,11 +22,29 @@ export interface IngredientCategory {
   defaultUnit: MeasurementUnit;
   defaultQty: number;
   isSlotCategory: boolean;
+  defaultLeadTimeDays?: number | null; // Tiempo de reposición manual por defecto de la categoría (días)
+  defaultShelfLifeDays?: number | null; // Vida útil promedio por defecto de la categoría (días)
+}
+
+export interface IngredientPresentation {
+  id: string;
+  name: string;           // Presentación (ej. KILOS, CAJA x 12)
+  quantity: number;       // Cantidad equivalente en unidad de control
+  unit: MeasurementUnit;  // U. medida ('kg' | 'L' | 'und')
+  cost: number;           // Costo
+  minCost: number;        // Costo mín
+  maxCost: number;        // Costo máx
+  isControlUnit: boolean; // U. control
+  isForSale: boolean;     // Se vende
+  salePrice: number;      // P. venta
+  isStandard: boolean;    // Es estándar
+  isActive: boolean;      // Activa
 }
 
 export interface Ingredient {
   id: string;
   code: string;
+  internalCode?: string;
   name: string;
   itemType: ItemType; // 'insumo', 'subreceta', 'descartable', 'consumible'
   category?: string; // frutas, lacteos, abarrotes, o categoría personalizada creada por el usuario
@@ -34,6 +52,13 @@ export interface Ingredient {
   unit: MeasurementUnit;
   stock: number; // Suma de remainingQty en lotes
   minStock: number;
+  maxStock?: number | null;
+  leadTimeDays?: number | null; // Tiempo de reposición individual (null/undefined = hereda de categoría)
+  shelfLifeDays?: number | null; // Vida útil promedio individual (null/undefined = hereda de categoría)
+  purchaseWastePercent?: number; // % merma en compra
+  defaultSupplierId?: string;
+  abcClass?: 'A' | 'B' | 'C';
+  presentations?: IngredientPresentation[];
   costPerUnit: number; // Costo promedio ponderado dinámico actual
   isTaxAffected: boolean; // true = 18% IGV (lácteos, descartables, etc.), false = Inafecto (frutas frescas)
   batches: InventoryBatch[]; // Lotes FIFO activos

@@ -16,7 +16,11 @@ import {
   PosTicketModal
 } from './PosOperationalModals';
 
-export const PosModule: React.FC = () => {
+interface PosModuleProps {
+  onNavigateToCash?: () => void;
+}
+
+export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
   const {
     menuConfig, ingredients, ingredientCategories, tables, tablesConfig, activeTableId, setActiveTableId,
     updateTableItems, addManualDisposableToTable, removeManualDisposableFromTable,
@@ -26,7 +30,12 @@ export const PosModule: React.FC = () => {
   } = useApp();
 
   const isLight = themeMode !== 'dark';
+  const canCheckout = !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja';
+  const canVoidSent = !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja';
+  const canOpenCash = !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja';
   const canManage86 = !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja' || currentUser.role === 'barra';
+  const isCashOpen = Boolean(activeCashShift);
+  const [posNotice, setPosNotice] = useState<string | null>(null);
   // Modo de visualización: 'tables' (Salón de mesas con tarjetas grandes) | 'order' (Toma de pedidos en mesa)
   const [posViewMode, setPosViewMode] = useState<'tables' | 'order'>('tables');
   const [zoneFilter, setZoneFilter] = useState<'all' | 'salon' | 'terraza' | 'barra' | 'llevar'>('all');
@@ -500,8 +509,12 @@ export const PosModule: React.FC = () => {
     const targetItem = activeTable.items.find(i => i.id === cartItemId);
     if (!targetItem) return;
 
-    // Si se intenta reducir a 0 un ítem ya enviado o servido, exigir motivo / merma
+    // Si se intenta reducir a 0 un ítem ya enviado o servido, exigir motivo / merma (solo Caja o Admin)
     if (delta < 0 && targetItem.quantity + delta <= 0 && (targetItem.kitchenStatus === 'en_preparacion' || targetItem.kitchenStatus === 'entregado')) {
+      if (!canVoidSent) {
+        setPosNotice('Solo Caja o Admin puede anular ítems ya enviados a barra.');
+        return;
+      }
       setVoidTarget({
         mode: 'item',
         itemId: targetItem.id,
@@ -540,6 +553,10 @@ export const PosModule: React.FC = () => {
     const targetItem = activeTable.items.find(i => i.id === cartItemId);
     if (!targetItem) return;
     if (targetItem.kitchenStatus === 'en_preparacion' || targetItem.kitchenStatus === 'entregado') {
+      if (!canVoidSent) {
+        setPosNotice('Solo Caja o Admin puede anular ítems ya enviados a barra.');
+        return;
+      }
       setVoidTarget({
         mode: 'item',
         itemId: cartItemId,
@@ -556,6 +573,10 @@ export const PosModule: React.FC = () => {
     const hasSentItems = activeTable.items.some(
       it => it.kitchenStatus === 'en_preparacion' || it.kitchenStatus === 'entregado'
     );
+    if (hasSentItems && !canVoidSent) {
+      setPosNotice('Solo Caja o Admin puede anular una comanda con ítems ya enviados a barra.');
+      return;
+    }
     if (hasSentItems || activeTable.items.length > 0) {
       setVoidTarget({
         mode: 'all',
@@ -598,6 +619,10 @@ export const PosModule: React.FC = () => {
   };
 
   const handleSendToKitchen = () => {
+    if (!isCashOpen) {
+      setPosNotice('Caja cerrada: abre un turno de caja antes de emitir órdenes a barra.');
+      return;
+    }
     if (activeTable.items.length === 0) return;
     sendTableToKitchen(activeTable.tableId);
     // Retorno automático al salón de mesas tras enviar la comanda
@@ -606,8 +631,8 @@ export const PosModule: React.FC = () => {
 
   // Ítems pendientes que aún no han sido enviados a barra (kitchenStatus === 'pendiente' o undefined)
   const unsentItemsCount = activeTable.items.filter(i => !i.kitchenStatus || i.kitchenStatus === 'pendiente').length;
-  // El botón solo se activa si hay productos y al menos uno está pendiente de envío a barra
-  const canSendToKitchen = unsentItemsCount > 0;
+  // El botón solo se activa si hay productos pendientes de envío y existe un turno de caja abierto
+  const canSendToKitchen = unsentItemsCount > 0 && isCashOpen;
   return (
     <div className={'flex-1 flex flex-col h-full overflow-hidden min-h-0 ' + (isLight ? 'bg-slate-100 text-slate-900 font-sans' : 'bg-slate-950 text-slate-100')}>
       
@@ -617,8 +642,8 @@ export const PosModule: React.FC = () => {
       {posViewMode === 'tables' && (
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 animate-in fade-in">
           {/* Header y Métricas Rápidas del Salón */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-orange-500 font-bold">
                   Piso de Ventas & Salón
@@ -632,13 +657,28 @@ export const PosModule: React.FC = () => {
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
                   {tables.filter(t => t.status === 'por_cobrar').length} Por Cobrar
                 </span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                  activeCashShift
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                }`}>
-                  {activeCashShift ? `🟢 Caja Abierta (S/ ${activeCashShift.openingCash.toFixed(0)})` : '🟠 Sin turno de caja'}
-                </span>
+                {canOpenCash && onNavigateToCash ? (
+                  <button
+                    type="button"
+                    onClick={onNavigateToCash}
+                    title="Ir a Historial de Ventas & Caja Z para abrir o gestionar turno"
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer active:scale-95 ${
+                      activeCashShift
+                        ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                    }`}
+                  >
+                    {activeCashShift ? `🟢 Caja Abierta (S/ ${activeCashShift.openingCash.toFixed(0)})` : '🟠 Sin turno de caja → Abrir'}
+                  </button>
+                ) : (
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    activeCashShift
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                  }`}>
+                    {activeCashShift ? `🟢 Caja Abierta (S/ ${activeCashShift.openingCash.toFixed(0)})` : '🟠 Sin turno de caja'}
+                  </span>
+                )}
               </div>
               <h2 className={`text-2xl font-black mt-1 flex items-center gap-2.5 ${
                 isLight ? 'text-slate-900' : 'text-white'
@@ -651,7 +691,7 @@ export const PosModule: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 w-full lg:w-auto shrink-0">
               {(() => {
                 const physicalUnmerged = tables.filter(
                   t => !t.tableId.startsWith('llevar') && !t.mergedParentId
@@ -667,13 +707,13 @@ export const PosModule: React.FC = () => {
                       setMergeSecondaryIds([]);
                       setShowMergeModal(true);
                     }}
-                    className={`px-4 py-2.5 rounded-2xl border font-black text-xs flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`px-3.5 sm:px-4 py-2.5 rounded-2xl border font-black text-xs flex items-center justify-center gap-2 whitespace-nowrap active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       isLight
                         ? 'bg-white hover:bg-orange-50 text-orange-700 border-orange-300 shadow-sm'
                         : 'bg-slate-900 hover:bg-orange-500/10 text-orange-300 border-orange-500/40'
                     }`}
                   >
-                    <Link2 className="w-4 h-4 stroke-[2.5]" />
+                    <Link2 className="w-4 h-4 stroke-[2.5] shrink-0" />
                     <span>Unir Mesas</span>
                   </button>
                 );
@@ -681,18 +721,49 @@ export const PosModule: React.FC = () => {
 
               <button
                 type="button"
+                disabled={!isCashOpen}
+                title={!isCashOpen ? 'Abre un turno de caja para emitir nuevos pedidos' : 'Crear pedido para llevar'}
                 onClick={() => {
+                  if (!isCashOpen) return;
                   const newTableId = addTakeoutTable();
                   setActiveTableId(newTableId);
                   setPosViewMode('order');
                 }}
-                className="px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-xs shadow-lg shadow-cyan-600/20 flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+                className="px-3.5 sm:px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs shadow-lg shadow-cyan-600/20 flex items-center justify-center gap-2 whitespace-nowrap active:scale-95 transition-all cursor-pointer"
               >
-                <Plus className="w-4 h-4 stroke-[3]" />
+                <Plus className="w-4 h-4 stroke-[3] shrink-0" />
                 <span>Nuevo Pedido Para Llevar</span>
               </button>
             </div>
           </div>
+
+          {!isCashOpen && (
+            <div
+              className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                isLight
+                  ? 'bg-amber-50 border-amber-300 text-amber-950'
+                  : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>
+                  {canOpenCash
+                    ? 'Caja cerrada: abre un turno de caja antes de enviar comandas a barra o registrar cobros.'
+                    : 'Caja cerrada: solicita a Caja o Administración abrir el turno para emitir pedidos.'}
+                </span>
+              </div>
+              {canOpenCash && onNavigateToCash && (
+                <button
+                  type="button"
+                  onClick={onNavigateToCash}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black text-xs whitespace-nowrap cursor-pointer shadow-sm self-start sm:self-auto"
+                >
+                  Abrir Turno de Caja
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Filtro rápido por Zona / Canal */}
           <div className="flex flex-wrap items-center gap-2">
@@ -1168,47 +1239,16 @@ export const PosModule: React.FC = () => {
           </div>
 
           {selectedLineId !== 'combos' && (
-            <div className={'px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 ' + (isLight ? 'bg-white border-slate-300' : 'bg-slate-950/40 border-slate-800')}>
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-1 min-w-[200px]">
-                <button
-                  onClick={() => setSelectedCategoryId('all')}
-                  className={'px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ' +
-                    (selectedCategoryId === 'all' ? 'bg-orange-600 text-white shadow-sm' : isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')}
-                >
-                  Todos los productos
-                </button>
-                {activeLine.categories
-                  .filter(cat => {
-                    if (cat.id === 'cat-subrecetas-base') return false;
-                    if (
-                      cat.products.length > 0 &&
-                      cat.products.every(p => p.recipeType === 'base' || p.recipeType === 'intermedia' || p.sku.startsWith('SUB-'))
-                    ) {
-                      return false;
-                    }
-                    return true;
-                  })
-                  .map(cat => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setSelectedCategoryId(cat.id)}
-                    className={'px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ' +
-                      (selectedCategoryId === cat.id ? 'bg-orange-600 text-white shadow-sm' : isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
+            <div className={'px-3 py-2.5 border-b space-y-2 ' + (isLight ? 'bg-white border-slate-300' : 'bg-slate-950/40 border-slate-800')}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[180px] sm:max-w-xs">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
                   <input
                     type="text"
                     value={catalogSearch}
                     onChange={e => setCatalogSearch(e.target.value)}
                     placeholder="Buscar producto o SKU..."
-                    className={`pl-8 pr-6 py-1.5 rounded-xl border text-xs font-semibold w-44 sm:w-52 focus:outline-none ${
+                    className={`w-full pl-8 pr-6 py-1.5 rounded-xl border text-xs font-semibold focus:outline-none ${
                       isLight
                         ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-orange-500'
                         : 'bg-slate-900 border-slate-700 text-white focus:border-orange-400'
@@ -1229,8 +1269,8 @@ export const PosModule: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowMode86(prev => !prev)}
-                    title="Pausar o reactivar productos agotados hoy (Modo 86)"
-                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer ${
+                    title="Pausar o reactivar productos específicos agotados hoy (Modo 86)"
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                       showMode86
                         ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
                         : isLight
@@ -1239,14 +1279,67 @@ export const PosModule: React.FC = () => {
                     }`}
                   >
                     <Power className="w-3.5 h-3.5" />
-                    <span className="hidden xl:inline">{showMode86 ? 'Modo 86: ON' : 'Agotados (86)'}</span>
+                    <span>{showMode86 ? 'Salir Modo 86' : 'Agotados (86)'}</span>
                   </button>
                 )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategoryId('all')}
+                  className={'px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ' +
+                    (selectedCategoryId === 'all' ? 'bg-orange-600 text-white shadow-sm' : isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')}
+                >
+                  Todos los productos
+                </button>
+                {activeLine.categories
+                  .filter(cat => {
+                    if (cat.id === 'cat-subrecetas-base') return false;
+                    if (
+                      cat.products.length > 0 &&
+                      cat.products.every(p => p.recipeType === 'base' || p.recipeType === 'intermedia' || p.sku.startsWith('SUB-'))
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  })
+                  .map(cat => (
+                    <button
+                      type="button"
+                      key={cat.id}
+                      onClick={() => setSelectedCategoryId(cat.id)}
+                      className={'px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ' +
+                        (selectedCategoryId === cat.id ? 'bg-orange-600 text-white shadow-sm' : isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
               </div>
             </div>
           )}
 
           <div className="flex-1 overflow-y-auto p-2 sm:p-4">
+            {showMode86 && selectedLineId !== 'combos' && (
+              <div
+                className={`mb-3 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  isLight
+                    ? 'bg-amber-50 border-amber-300 text-amber-950'
+                    : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+                }`}
+              >
+                <span className="font-bold">
+                  Modo 86 activo: toca un producto específico para pausarlo (agotado) o reactivarlo.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowMode86(false)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-black cursor-pointer"
+                >
+                  Finalizar
+                </button>
+              </div>
+            )}
             {selectedLineId === 'combos' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2 sm:gap-3">
                 {combos.filter(c => c.isActive).length === 0 ? (
@@ -1366,9 +1459,15 @@ export const PosModule: React.FC = () => {
                           S/ {product.price.toFixed(2)}
                         </span>
                         {showMode86 ? (
-                          <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                            isPaused ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-                          }`}>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border transition-colors ${
+                              isPaused
+                                ? 'bg-emerald-600 text-white border-emerald-500'
+                                : isLight
+                                ? 'bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border-slate-300'
+                                : 'bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border-slate-700'
+                            }`}
+                          >
                             {isPaused ? 'Reactivar' : 'Pausar'}
                           </span>
                         ) : (
@@ -1579,6 +1678,51 @@ export const PosModule: React.FC = () => {
               <span className={'text-2xl font-black ' + (isLight ? 'text-emerald-700' : 'text-emerald-400')}>S/ {activeTable.total.toFixed(2)}</span>
             </div>
 
+            {posNotice && (
+              <div
+                role="alert"
+                className={`p-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+                  isLight
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
+                }`}
+              >
+                <span>{posNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setPosNotice(null)}
+                  className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {!isCashOpen && (
+              <div
+                className={`p-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+                  isLight
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+                }`}
+              >
+                <span>
+                  {canOpenCash
+                    ? 'Caja cerrada: abre turno para emitir órdenes.'
+                    : 'Caja cerrada: pide a Caja abrir turno.'}
+                </span>
+                {canOpenCash && onNavigateToCash && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToCash}
+                    className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-black text-[10px] whitespace-nowrap cursor-pointer"
+                  >
+                    Abrir Caja
+                  </button>
+                )}
+              </div>
+            )}
+
             <button
               disabled={!canSendToKitchen}
               onClick={handleSendToKitchen}
@@ -1590,7 +1734,9 @@ export const PosModule: React.FC = () => {
             >
               <Send className="w-4 h-4" />
               <span>
-                {activeTable.status === 'en_preparacion'
+                {!isCashOpen
+                  ? 'CAJA CERRADA — ABRE TURNO'
+                  : activeTable.status === 'en_preparacion'
                   ? unsentItemsCount > 0
                     ? `ENVIAR ${unsentItemsCount} NUEVOS ÍTEMS A BARRA`
                     : 'EN PREPARACIÓN EN BARRA (<3 MIN)'
@@ -1632,44 +1778,56 @@ export const PosModule: React.FC = () => {
               </button>
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 pt-1">
-              <button
-                type="button"
-                disabled={activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0}
-                onClick={() => setCheckoutModalMethod('yape_plin')}
-                className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
+            {canCheckout ? (
+              <div className="grid grid-cols-4 gap-1.5 pt-1">
+                <button
+                  type="button"
+                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
+                  onClick={() => setCheckoutModalMethod('yape_plin')}
+                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>YAPE/PLIN</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
+                  onClick={() => setCheckoutModalMethod('efectivo')}
+                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
+                >
+                  <Banknote className="w-4 h-4" />
+                  <span>EFECTIVO</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
+                  onClick={() => setCheckoutModalMethod('tarjeta')}
+                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>TARJETA</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
+                  onClick={() => setCheckoutModalMethod('mixto')}
+                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>MIXTO</span>
+                </button>
+              </div>
+            ) : (
+              <div
+                className={`p-2 rounded-xl border text-center text-[11px] font-bold ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-200 text-slate-600'
+                    : 'bg-slate-950/60 border-slate-800 text-slate-400'
+                }`}
               >
-                <QrCode className="w-4 h-4" />
-                <span>YAPE/PLIN</span>
-              </button>
-              <button
-                type="button"
-                disabled={activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0}
-                onClick={() => setCheckoutModalMethod('efectivo')}
-                className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-              >
-                <Banknote className="w-4 h-4" />
-                <span>EFECTIVO</span>
-              </button>
-              <button
-                type="button"
-                disabled={activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0}
-                onClick={() => setCheckoutModalMethod('tarjeta')}
-                className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-              >
-                <CreditCard className="w-4 h-4" />
-                <span>TARJETA</span>
-              </button>
-              <button
-                type="button"
-                disabled={activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0}
-                onClick={() => setCheckoutModalMethod('mixto')}
-                className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-              >
-                <Layers className="w-4 h-4" />
-                <span>MIXTO</span>
-              </button>
-            </div>
+                Cobro habilitado solo para Caja o Admin. Emite Pre-cuenta para el cliente.
+              </div>
+            )}
           </div>
         </div>
       </div>

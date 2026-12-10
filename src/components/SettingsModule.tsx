@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -21,14 +21,21 @@ import {
   Database,
   Lock,
   KeyRound,
-  AlertCircle
+  AlertCircle,
+  RefreshCw
 } from 'lucide-react';
 import {
+  socket,
   fetchAuthUsers,
   saveAuthUserApi,
   deleteAuthUserApi,
   createSqliteBackupApi,
-  listSqliteBackupsApi
+  listSqliteBackupsApi,
+  fetchAuthSessionsApi,
+  revokeAllSessionsApi,
+  revokeSessionByJtiApi,
+  fetchSecurityAuditLogsApi,
+  rotateVaultPasswordApi
 } from '../services/apiService';
 import {
   useApp,
@@ -58,7 +65,10 @@ export const SettingsModule: React.FC = () => {
     setBrandColor,
     brandHex,
     authRequirePin,
-    setRequireAuthConfig
+    setRequireAuthConfig,
+    lockVault,
+    vaultIsLocalClient,
+    hasDefaultDemoPins
   } = useApp();
 
   const isLight = themeMode !== 'dark';
@@ -75,13 +85,49 @@ export const SettingsModule: React.FC = () => {
   const [newUserPin, setNewUserPin] = useState<string>('');
   const [editingPinUserId, setEditingPinUserId] = useState<string | null>(null);
   const [editingPinValue, setEditingPinValue] = useState<string>('');
+  const [sessionsList, setSessionsList] = useState<
+    Array<{
+      jti: string;
+      userId: string;
+      userName: string;
+      role: string;
+      ip: string;
+      userAgent: string;
+      createdAt: string;
+      lastSeenAt: string;
+      isCurrent: boolean;
+    }>
+  >([]);
+  const [auditLogs, setAuditLogs] = useState<
+    Array<{
+      id: number;
+      createdAt: string;
+      eventType: string;
+      actorName: string | null;
+      actorRole: string | null;
+      ip: string | null;
+      targetId: string | null;
+      outcome: string;
+    }>
+  >([]);
+  const [auditFilter, setAuditFilter] = useState<string>('');
+  const [rotateCurrentSecret, setRotateCurrentSecret] = useState<string>('');
+  const [rotateNewPassword, setRotateNewPassword] = useState<string>('');
+  const [rotateConfirmPassword, setRotateConfirmPassword] = useState<string>('');
 
-  const loadSecurityData = useCallback(async () => {
+  const loadSecurityData = useCallback(async (eventFilter?: string) => {
     setSecError(null);
     try {
-      const [uList, bList] = await Promise.all([fetchAuthUsers(), listSqliteBackupsApi()]);
+      const [uList, bList, sList, aLogs] = await Promise.all([
+        fetchAuthUsers(),
+        listSqliteBackupsApi(),
+        fetchAuthSessionsApi().catch(() => []),
+        fetchSecurityAuditLogsApi({ limit: 40, eventType: eventFilter || undefined }).catch(() => [])
+      ]);
       setStaffUsers(uList);
       setBackupsList(bList);
+      setSessionsList(sList);
+      setAuditLogs(aLogs);
     } catch (err: any) {
       setSecError(err?.message || 'No se pudo cargar la configuración de seguridad (requiere rol Admin si PIN está activo).');
     }
@@ -189,6 +235,93 @@ export const SettingsModule: React.FC = () => {
       setSecBusy(false);
     }
   };
+
+  const handleLockVaultNow = async () => {
+    if (
+      !confirm(
+        '¿Sellar la bóveda ahora? Se cerrarán las sesiones activas y ninguna tablet o caja podrá operar hasta volver a desbloquear desde la PC principal.'
+      )
+    ) {
+      return;
+    }
+    setSecBusy(true);
+    setSecError(null);
+    try {
+      await lockVault();
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo sellar la bóveda.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleRotateMasterPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecError(null);
+    setSecMessage(null);
+    if (rotateNewPassword.length < 10) {
+      setSecError('La nueva contraseña maestra debe tener al menos 10 caracteres.');
+      return;
+    }
+    if (rotateNewPassword !== rotateConfirmPassword) {
+      setSecError('Las contraseñas nuevas no coinciden.');
+      return;
+    }
+    setSecBusy(true);
+    try {
+      await rotateVaultPasswordApi(rotateCurrentSecret, 'master', rotateNewPassword);
+      setRotateCurrentSecret('');
+      setRotateNewPassword('');
+      setRotateConfirmPassword('');
+      setSecMessage('Contraseña maestra rotada correctamente en data/vault.key.json.');
+      await loadSecurityData(auditFilter);
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo rotar la contraseña maestra.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      await revokeAllSessionsApi(true);
+      setSecMessage('Se revocaron todas las demás sesiones activas.');
+      await loadSecurityData(auditFilter);
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudieron revocar las sesiones.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleRevokeSingleSession = async (jti: string, userName: string) => {
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      await revokeSessionByJtiApi(jti);
+      setSecMessage(`Sesión de ${userName} revocada en tiempo real.`);
+      await loadSecurityData(auditFilter);
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo revocar esa sesión.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'security') return;
+    const handleSessionsChanged = () => {
+      void loadSecurityData(auditFilter);
+    };
+    socket.on('auth:sessions-changed', handleSessionsChanged);
+    return () => {
+      socket.off('auth:sessions-changed', handleSessionsChanged);
+    };
+  }, [activeTab, auditFilter, loadSecurityData]);
 
   // Estado local para formulario de datos de empresa
   const [companyForm, setCompanyForm] = useState<CompanyConfig>({ ...companyConfig });
@@ -1072,6 +1205,15 @@ export const SettingsModule: React.FC = () => {
       {/* ================= PESTAÑA 5: SEGURIDAD & RESPALDOS SQLITE ================= */}
       {activeTab === 'security' && (
         <div className="space-y-5 max-w-6xl">
+          {hasDefaultDemoPins && authRequirePin && (
+            <div className="p-3.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-500 text-xs font-black flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>
+                Tienes usuarios activos usando PIN inicial de demostración (1234 / 2222 / 3333 / 4444). Cámbialos por PINs propios de 6–8 dígitos.
+              </span>
+            </div>
+          )}
+
           {(secMessage || secError) && (
             <div
               className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
@@ -1314,6 +1456,240 @@ export const SettingsModule: React.FC = () => {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Bloque C: Bóveda SQLCipher + Sesiones Activas */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className={`lg:col-span-6 rounded-3xl border p-5 space-y-4 shadow-sm ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
+              <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                <div>
+                  <h3 className="font-black text-base flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-orange-500" />
+                    <span>Bóveda Cifrada (SQLCipher 4)</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    La BD y sus backups están cifrados. Recuerda respaldar también <code className="font-mono">data/vault.key.json</code>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={secBusy}
+                  onClick={() => void handleLockVaultNow()}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shadow shrink-0 disabled:opacity-50"
+                >
+                  🔒 Sellar Bóveda
+                </button>
+              </div>
+
+              <form onSubmit={e => void handleRotateMasterPassword(e)} className="space-y-2.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-500">
+                  Cambiar Contraseña Maestra {vaultIsLocalClient ? '' : '(Solo desde PC principal localhost)'}
+                </h4>
+                <input
+                  type="password"
+                  required
+                  disabled={!vaultIsLocalClient || secBusy}
+                  placeholder="Contraseña maestra actual"
+                  value={rotateCurrentSecret}
+                  onChange={e => setRotateCurrentSecret(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                  }`}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="password"
+                    required
+                    minLength={10}
+                    disabled={!vaultIsLocalClient || secBusy}
+                    placeholder="Nueva contraseña (≥10 car.)"
+                    value={rotateNewPassword}
+                    onChange={e => setRotateNewPassword(e.target.value)}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={10}
+                    disabled={!vaultIsLocalClient || secBusy}
+                    placeholder="Confirmar nueva"
+                    value={rotateConfirmPassword}
+                    onChange={e => setRotateConfirmPassword(e.target.value)}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!vaultIsLocalClient || secBusy}
+                  className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-black text-xs"
+                >
+                  Rotar Contraseña Maestra
+                </button>
+              </form>
+            </div>
+
+            {/* Sesiones Activas */}
+            <div className={`lg:col-span-6 rounded-3xl border p-5 space-y-4 shadow-sm ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
+              <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+                <div>
+                  <h3 className="font-black text-base flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-cyan-500" />
+                    <span>Sesiones Activas ({sessionsList.length})</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Cookies HttpOnly revocables en tiempo real.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={secBusy}
+                    onClick={() => void loadSecurityData(auditFilter)}
+                    title="Actualizar lista de sesiones activas"
+                    className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                      isLight
+                        ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${secBusy ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={secBusy}
+                    onClick={() => void handleRevokeOtherSessions()}
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-black cursor-pointer ${
+                      isLight ? 'bg-slate-100 hover:bg-rose-50 border-slate-300 text-rose-700' : 'bg-slate-800 hover:bg-rose-950/50 border-slate-700 text-rose-400'
+                    }`}
+                  >
+                    Revocar demás
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                {sessionsList.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No hay sesiones activas registradas (o PIN desactivado).</p>
+                ) : (
+                  sessionsList.map(s => (
+                    <div
+                      key={s.jti}
+                      className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                        isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">
+                          {s.userName} <span className="font-mono uppercase text-[10px] text-amber-500">({s.role})</span>
+                          {s.isCurrent && (
+                            <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500">Actual</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                          IP: {s.ip} • Última act.: {s.lastSeenAt}
+                        </div>
+                      </div>
+                      {!s.isCurrent && (
+                        <button
+                          type="button"
+                          disabled={secBusy}
+                          onClick={() => void handleRevokeSingleSession(s.jti, s.userName)}
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 cursor-pointer ${
+                            isLight
+                              ? 'bg-white hover:bg-rose-50 border-rose-300 text-rose-700'
+                              : 'bg-slate-900 hover:bg-rose-950/50 border-rose-500/40 text-rose-300'
+                          }`}
+                        >
+                          Revocar
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Bloque D: Bitácora Inmutable de Auditoría */}
+          <div className={`rounded-3xl border p-5 space-y-3 shadow-sm ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-black text-base flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                  <span>Bitácora de Auditoría de Seguridad (Solo lectura)</span>
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={auditFilter}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setAuditFilter(val);
+                    void loadSecurityData(val);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                  }`}
+                >
+                  <option value="">Todos los eventos</option>
+                  <option value="VAULT_UNLOCK">Desbloqueo bóveda</option>
+                  <option value="VAULT_LOCK">Sellado bóveda</option>
+                  <option value="AUTH_LOGIN_OK">Login correcto</option>
+                  <option value="AUTH_LOGIN_FAILED">PIN incorrecto</option>
+                  <option value="AUTH_LOCKOUT">Bloqueo fuerza bruta</option>
+                  <option value="STAFF_PIN_CHANGED">Cambio de PIN</option>
+                  <option value="ROLE_DENIED">Acceso denegado (403)</option>
+                  <option value="BACKUP_CREATED">Respaldo creado</option>
+                </select>
+              </div>
+            </div>
+            <div className="overflow-x-auto max-h-56">
+              <table className="w-full text-xs text-left">
+                <thead className={`text-[10px] uppercase font-extrabold border-b ${
+                  isLight ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-slate-950 text-slate-400 border-slate-800'
+                }`}>
+                  <tr>
+                    <th className="px-3 py-2">Fecha</th>
+                    <th className="px-3 py-2">Evento</th>
+                    <th className="px-3 py-2">Actor</th>
+                    <th className="px-3 py-2">IP</th>
+                    <th className="px-3 py-2">Resultado</th>
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${isLight ? 'divide-slate-100' : 'divide-slate-800/60'}`}>
+                  {auditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-3 py-4 text-center text-slate-400 italic">
+                        Sin registros para este filtro.
+                      </td>
+                    </tr>
+                  ) : (
+                    auditLogs.map(log => (
+                      <tr key={log.id}>
+                        <td className="px-3 py-1.5 font-mono text-[11px]">{log.createdAt}</td>
+                        <td className="px-3 py-1.5 font-mono font-bold">{log.eventType}</td>
+                        <td className="px-3 py-1.5">
+                          {log.actorName || '-'} {log.actorRole ? `(${log.actorRole})` : ''}
+                        </td>
+                        <td className="px-3 py-1.5 font-mono text-[11px]">{log.ip || '-'}</td>
+                        <td className="px-3 py-1.5">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            log.outcome === 'OK'
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-rose-500/15 text-rose-500'
+                          }`}>
+                            {log.outcome}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

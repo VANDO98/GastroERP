@@ -13,11 +13,17 @@ import {
   TrendingUp,
   PieChart,
   Trash2,
-  Sparkles
+  Sparkles,
+  FileText,
+  Clock,
+  Hourglass
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Ingredient, MeasurementUnit, ItemType, IngredientCategory } from '../types';
 import { EmojiPicker, extractFirstEmoji } from './EmojiPicker';
+import { IngredientQuickDrawer } from './IngredientQuickDrawer';
+import { IngredientFullEditorModal } from './IngredientFullEditorModal';
+import { getEffectiveLeadTime, getEffectiveShelfLife } from '../lib/ingredientHelpers';
 
 interface IngredientsModuleProps {
   onNavigateKardex?: () => void;
@@ -32,6 +38,11 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
     addIngredientCategory,
     updateIngredientCategory,
     deleteIngredientCategory,
+    menuConfig,
+    combos,
+    detailedInvoices,
+    purchases,
+    suppliers,
     themeMode
   } = useApp();
   const isLight = themeMode !== 'dark';
@@ -40,6 +51,8 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [editingIngId, setEditingIngId] = useState<string | null>(null);
   const [showValuationModal, setShowValuationModal] = useState<boolean>(false);
+  const [drawerIngredientId, setDrawerIngredientId] = useState<string | null>(null);
+  const [fullEditorIngredient, setFullEditorIngredient] = useState<Ingredient | null>(null);
 
   // Modal para Crear / Editar Categoría Dinámica
   const [showCategoryModal, setShowCategoryModal] = useState<boolean>(false);
@@ -49,6 +62,8 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
   const [catFormUnit, setCatFormUnit] = useState<MeasurementUnit>('und');
   const [catFormQty, setCatFormQty] = useState<string>('1');
   const [catFormIsSlot, setCatFormIsSlot] = useState<boolean>(false);
+  const [catFormLeadTime, setCatFormLeadTime] = useState<string>('');
+  const [catFormShelfLife, setCatFormShelfLife] = useState<string>('');
   const [showEmojiPickerFor, setShowEmojiPickerFor] = useState<'cat' | 'newIng' | null>(null);
 
   // Edición en línea de insumo (incluyendo reasignación de categoría)
@@ -167,6 +182,8 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
     setCatFormUnit('und');
     setCatFormQty('1');
     setCatFormIsSlot(false);
+    setCatFormLeadTime('');
+    setCatFormShelfLife('');
     setShowCategoryModal(true);
   };
 
@@ -178,12 +195,27 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
     setCatFormUnit(cat.defaultUnit || 'und');
     setCatFormQty((cat.defaultQty ?? 1).toString());
     setCatFormIsSlot(Boolean(cat.isSlotCategory));
+    setCatFormLeadTime(
+      cat.defaultLeadTimeDays !== undefined && cat.defaultLeadTimeDays !== null
+        ? String(cat.defaultLeadTimeDays)
+        : ''
+    );
+    setCatFormShelfLife(
+      cat.defaultShelfLifeDays !== undefined && cat.defaultShelfLifeDays !== null
+        ? String(cat.defaultShelfLifeDays)
+        : ''
+    );
     setShowCategoryModal(true);
   };
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catFormLabel.trim()) return;
+
+    const parsedLead = catFormLeadTime.trim() === '' ? null : Number(catFormLeadTime);
+    const parsedShelf = catFormShelfLife.trim() === '' ? null : Number(catFormShelfLife);
+    const cleanLead = parsedLead !== null && Number.isFinite(parsedLead) && parsedLead >= 0 ? parsedLead : null;
+    const cleanShelf = parsedShelf !== null && Number.isFinite(parsedShelf) && parsedShelf >= 0 ? parsedShelf : null;
 
     if (editingCategory) {
       await updateIngredientCategory({
@@ -192,7 +224,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
         icon: catFormIcon.trim() || '🏷️',
         defaultUnit: catFormUnit,
         defaultQty: parseFloat(catFormQty) || 1,
-        isSlotCategory: catFormIsSlot
+        isSlotCategory: catFormIsSlot,
+        defaultLeadTimeDays: cleanLead,
+        defaultShelfLifeDays: cleanShelf
       });
     } else {
       await addIngredientCategory({
@@ -201,7 +235,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
         icon: catFormIcon.trim() || '🏷️',
         defaultUnit: catFormUnit,
         defaultQty: parseFloat(catFormQty) || 1,
-        isSlotCategory: catFormIsSlot
+        isSlotCategory: catFormIsSlot,
+        defaultLeadTimeDays: cleanLead,
+        defaultShelfLifeDays: cleanShelf
       });
     }
     setShowCategoryModal(false);
@@ -446,14 +482,14 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
 
                     {/* Botones de Gestión (Editar / Eliminar) */}
                     {isCustomCategory && (
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                         <button
                           type="button"
                           onClick={(e) => openEditCategory(cat as IngredientCategory, e)}
                           className={`p-1 rounded-md transition-colors ${
                             isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-400'
                           }`}
-                          title="Editar categoría y toggle de Slot POS"
+                          title="Editar categoría, Lead Time, Vida útil y Slot POS"
                         >
                           <Edit2 className="w-3 h-3" />
                         </button>
@@ -514,12 +550,17 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
               {filteredIngredients.map(ing => {
                 const isEditing = editingIngId === ing.id;
                 const isLow = ing.stock <= ing.minStock;
+                const effLead = getEffectiveLeadTime(ing, ingredientCategories);
+                const effShelf = getEffectiveShelfLife(ing, ingredientCategories);
 
                 return (
                   <tr
                     key={ing.id}
-                    className={`transition-colors ${
-                      isLow ? (isLight ? 'bg-rose-50/70' : 'bg-rose-500/10') : isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/30'
+                    onClick={() => {
+                      if (!isEditing) setDrawerIngredientId(ing.id);
+                    }}
+                    className={`transition-colors cursor-pointer ${
+                      isLow ? (isLight ? 'bg-rose-50/70 hover:bg-rose-100/70' : 'bg-rose-500/10 hover:bg-rose-500/15') : isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/30'
                     }`}
                   >
                     <td className={`px-4 py-3 font-mono font-bold ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -567,6 +608,20 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                           </span>
                         )}
                       </div>
+                      {(effLead.value !== null || effShelf.value !== null) && (
+                        <div className="mt-0.5 flex items-center gap-2 text-[10px] font-mono opacity-80">
+                          {effLead.value !== null && (
+                            <span className={isLight ? 'text-cyan-700' : 'text-cyan-400'}>
+                              ⏱ Reposición: {effLead.value}d{effLead.source === 'categoria' ? ' (cat)' : ''}
+                            </span>
+                          )}
+                          {effShelf.value !== null && (
+                            <span className={isLight ? 'text-amber-700' : 'text-amber-400'}>
+                              ⏳ Vida útil: {effShelf.value}d{effShelf.source === 'categoria' ? ' (cat)' : ''}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-4 py-3 font-medium">
@@ -680,22 +735,38 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                       )}
                     </td>
 
-                    <td className="px-4 py-3 text-center">
+                    <td className="px-4 py-3 text-center" onClick={e => e.stopPropagation()}>
                       {isEditing ? (
                         <button
+                          type="button"
                           onClick={() => saveEdit(ing)}
                           className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs flex items-center gap-1 mx-auto"
                         >
                           <Check className="w-3.5 h-3.5" /> Guardar
                         </button>
                       ) : (
-                        <button
-                          onClick={() => startEdit(ing)}
-                          className="text-slate-400 hover:text-cyan-400 p-1 rounded transition-colors"
-                          title="Editar stock y costo"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setFullEditorIngredient(ing)}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              isLight ? 'text-slate-500 hover:text-cyan-700 hover:bg-cyan-50' : 'text-slate-400 hover:text-cyan-400 hover:bg-slate-800'
+                            }`}
+                            title="Abrir ficha completa (presentaciones, lead time, vida útil)"
+                          >
+                            <FileText className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startEdit(ing)}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              isLight ? 'text-slate-500 hover:text-amber-700 hover:bg-amber-50' : 'text-slate-400 hover:text-amber-400 hover:bg-slate-800'
+                            }`}
+                            title="Edición rápida en línea (stock y costo)"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -917,23 +988,29 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
       {/* ================= MODAL CREAR / EDITAR CATEGORÍA DINÁMICA ================= */}
       {showCategoryModal && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className={`border rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto ${
+            isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-slate-800 text-white'
+          }`}>
+            <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
               <div className="flex items-center gap-2">
-                <div className="p-2 bg-cyan-500/15 rounded-xl text-cyan-400">
+                <div className="p-2 bg-cyan-500/15 rounded-xl text-cyan-500">
                   <Filter className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-black text-lg text-white">
+                  <h3 className={`font-black text-lg ${isLight ? 'text-slate-900' : 'text-white'}`}>
                     {editingCategory ? 'Editar Categoría' : 'Nueva Categoría Dinámica'}
                   </h3>
-                  <span className="text-xs text-slate-400">Clasificación de insumos & slots de elección</span>
+                  <span className={`text-xs ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                    Clasificación de insumos, reposición y vida útil
+                  </span>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCategoryModal(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center font-bold"
+                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${
+                  isLight ? 'bg-slate-200 text-slate-600 hover:text-slate-900' : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
               >
                 ✕
               </button>
@@ -941,24 +1018,30 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
 
             <form onSubmit={handleSaveCategory} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Nombre de la Categoría *</label>
+                <label className={`block text-xs font-bold mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  Nombre de la Categoría *
+                </label>
                 <input
                   type="text"
                   required
                   placeholder="Ej. Salsas Especiales, Tipos de Pan..."
                   value={catFormLabel}
                   onChange={e => setCatFormLabel(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none"
+                  className={`w-full border rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none ${
+                    isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                  }`}
                 />
               </div>
 
               <div className="relative">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-300">Emoji / Ícono Identificador</label>
+                  <label className={`text-xs font-bold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    Emoji / Ícono Identificador
+                  </label>
                   <button
                     type="button"
                     onClick={() => setShowEmojiPickerFor(prev => prev === 'cat' ? null : 'cat')}
-                    className="text-[11px] text-cyan-400 hover:text-cyan-300 font-bold flex items-center gap-1 transition-colors"
+                    className="text-[11px] text-cyan-500 hover:text-cyan-400 font-bold flex items-center gap-1 transition-colors"
                   >
                     <span>{showEmojiPickerFor === 'cat' ? 'Cerrar selector' : '✨ Ver 150+ Emojis'}</span>
                   </button>
@@ -967,7 +1050,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                   <button
                     type="button"
                     onClick={() => setShowEmojiPickerFor(prev => prev === 'cat' ? null : 'cat')}
-                    className="text-2xl p-2 bg-slate-950 hover:bg-slate-800 border border-slate-700 rounded-xl transition-all cursor-pointer shadow-sm"
+                    className={`text-2xl p-2 border rounded-xl transition-all cursor-pointer shadow-sm ${
+                      isLight ? 'bg-slate-50 hover:bg-slate-100 border-slate-300' : 'bg-slate-950 hover:bg-slate-800 border-slate-700'
+                    }`}
                     title="Click para abrir selector amplio de emojis"
                   >
                     {catFormIcon}
@@ -977,7 +1062,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                     value={catFormIcon}
                     onChange={e => setCatFormIcon(extractFirstEmoji(e.target.value, catFormIcon))}
                     placeholder="Pega o escribe cualquier emoji..."
-                    className="flex-1 bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none"
+                    className={`flex-1 border rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
                   />
                 </div>
 
@@ -996,14 +1083,18 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                 )}
 
                 {/* Selector rápido directo de emojis frecuentes */}
-                <div className="flex flex-wrap gap-1.5 p-2 bg-slate-950/60 rounded-xl border border-slate-800">
+                <div className={`flex flex-wrap gap-1.5 p-2 rounded-xl border ${
+                  isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+                }`}>
                   {['🍨', '🥖', '🍯', '🍓', '🥛', '🥩', '🌾', '☕', '🍫', '🧀', '🥑', '🥤', '🥪', '🧂', '📦', '🧼', '🏷️', '🍍', '🍊', '🍕', '🍰'].map(emoji => (
                     <button
                       key={emoji}
                       type="button"
                       onClick={() => setCatFormIcon(emoji)}
                       className={`w-7 h-7 rounded-lg text-sm flex items-center justify-center hover:bg-cyan-500/20 transition-all ${
-                        catFormIcon === emoji ? 'bg-cyan-500/30 ring-1 ring-cyan-400' : 'bg-slate-900'
+                        catFormIcon === emoji
+                          ? 'bg-cyan-500/30 ring-1 ring-cyan-400'
+                          : isLight ? 'bg-white border border-slate-200' : 'bg-slate-900'
                       }`}
                     >
                       {emoji}
@@ -1014,11 +1105,15 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Unidad por Defecto</label>
+                  <label className={`block text-xs font-bold mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    Unidad por Defecto
+                  </label>
                   <select
                     value={catFormUnit}
                     onChange={e => setCatFormUnit(e.target.value as MeasurementUnit)}
-                    className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none"
+                    className={`w-full border rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
                   >
                     <option value="und">Unidades (und)</option>
                     <option value="L">Litros (L)</option>
@@ -1027,23 +1122,77 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">Porción Slot (Defecto)</label>
+                  <label className={`block text-xs font-bold mb-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    Porción Slot (Defecto)
+                  </label>
                   <input
                     type="number"
                     step="any"
                     value={catFormQty}
                     onChange={e => setCatFormQty(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none"
+                    className={`w-full border rounded-xl p-2.5 text-xs font-bold focus:border-cyan-500 focus:outline-none ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
                   />
                 </div>
               </div>
 
+              {/* Tiempo de reposición y Vida útil por defecto (100% manual) */}
+              <div className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
+              }`}>
+                <p className={`text-[11px] font-black uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  Parámetros de Reposición (Heredados por defecto)
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={`text-[11px] font-bold mb-1 flex items-center gap-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                      <Clock className="w-3.5 h-3.5 text-cyan-500" />
+                      <span>Lead Time (días)</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="Vacío = sin definir"
+                      value={catFormLeadTime}
+                      onChange={e => setCatFormLeadTime(e.target.value)}
+                      className={`w-full border rounded-xl p-2 text-xs font-bold focus:border-cyan-500 focus:outline-none ${
+                        isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-700 text-white'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`text-[11px] font-bold mb-1 flex items-center gap-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                      <Hourglass className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Vida Útil (días)</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="Vacío = no perecible"
+                      value={catFormShelfLife}
+                      onChange={e => setCatFormShelfLife(e.target.value)}
+                      className={`w-full border rounded-xl p-2 text-xs font-bold focus:border-cyan-500 focus:outline-none ${
+                        isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-slate-700 text-white'
+                      }`}
+                    />
+                  </div>
+                </div>
+                <p className={`text-[10px] leading-snug ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  Estos días aplican a los insumos de esta categoría salvo que edites un valor propio en la ficha del insumo.
+                </p>
+              </div>
+
               {/* Interruptor Destacado: ¿Habilitar para Slots en Recetas & POS? */}
-              <div className="p-3.5 bg-cyan-950/30 rounded-2xl border border-cyan-500/30 space-y-1.5">
+              <div className={`p-3.5 rounded-2xl border space-y-1.5 ${
+                isLight ? 'bg-cyan-50 border-cyan-200' : 'bg-cyan-950/30 border-cyan-500/30'
+              }`}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-cyan-400" />
-                    <span className="text-xs font-black text-cyan-200">
+                    <Sparkles className="w-4 h-4 text-cyan-500" />
+                    <span className={`text-xs font-black ${isLight ? 'text-cyan-900' : 'text-cyan-200'}`}>
                       ¿Disponible para Slots de Selección en Recetas / POS?
                     </span>
                   </div>
@@ -1054,7 +1203,7 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                     className="w-5 h-5 rounded text-cyan-500 focus:ring-cyan-400 cursor-pointer"
                   />
                 </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
+                <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                   {catFormIsSlot
                     ? '✅ SÍ: Esta categoría aparecerá en el creador de recetas y en el POS para que el mozo o cliente elija un sabor/variedad (ej. Sabores de Helado, Panes, Salsas).'
                     : '⚪ NO: Esta categoría es solo para compras, almacén e inventario general (ej. Abarrotes, Limpieza, Empaques). NO aparecerá en los slots de elección.'}
@@ -1065,7 +1214,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                 <button
                   type="button"
                   onClick={() => setShowCategoryModal(false)}
-                  className="flex-1 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs"
+                  className={`flex-1 py-3 font-bold rounded-xl text-xs ${
+                    isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
                 >
                   Cancelar
                 </button>
@@ -1230,6 +1381,47 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
             </div>
           </div>
         </div>
+      )}
+
+      {/* Drawer de visualización rápida estilo Restauran.pe */}
+      {drawerIngredientId && (() => {
+        const drawerIng = ingredients.find(i => i.id === drawerIngredientId);
+        if (!drawerIng) return null;
+        return (
+          <IngredientQuickDrawer
+            ingredient={drawerIng}
+            categories={ingredientCategories}
+            menuConfig={menuConfig}
+            combos={combos}
+            detailedInvoices={detailedInvoices}
+            purchases={purchases}
+            suppliers={suppliers}
+            isLight={isLight}
+            onClose={() => setDrawerIngredientId(null)}
+            onOpenFullEditor={(targetIng) => {
+              setDrawerIngredientId(null);
+              setFullEditorIngredient(targetIng);
+            }}
+          />
+        );
+      })()}
+
+      {/* Modal de ficha completa de insumo */}
+      {fullEditorIngredient && (
+        <IngredientFullEditorModal
+          ingredient={fullEditorIngredient}
+          categories={ingredientCategories}
+          suppliers={suppliers}
+          detailedInvoices={detailedInvoices}
+          purchases={purchases}
+          isLight={isLight}
+          onClose={() => setFullEditorIngredient(null)}
+          onSave={(updated) => {
+            updateIngredient(updated);
+            setFullEditorIngredient(null);
+            setDrawerIngredientId(updated.id);
+          }}
+        />
       )}
     </div>
   );

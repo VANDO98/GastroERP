@@ -1,20 +1,205 @@
-import Database from 'better-sqlite3';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import Database from 'better-sqlite3-multiple-ciphers';
+import fs from 'node:fs';
+import path from 'node:path';
 import { hashPin } from '../auth/authService.js';
+import {
+  buildVaultEnvelope,
+  getDataDir,
+  getDatabasePath,
+  isPlainSqliteFile,
+  isVaultInitialized,
+  saveVaultEnvelope
+} from '../security/vaultService.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+export const dbPath = getDatabasePath();
 
-// Base de datos SQLite única en disco (persistente y portable)
-export const dbPath = path.resolve(__dirname, '../../data/erp_database.sqlite');
-export const db = new Database(dbPath);
+let activeDb: Database.Database | null = null;
 
-// Habilitar claves foráneas y modo WAL para concurrencia en red local
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+export function isDatabaseUnlocked(): boolean {
+  return activeDb !== null;
+}
+
+export function getDb(): Database.Database {
+  if (!activeDb) {
+    throw new Error('VAULT_LOCKED: La bóveda de base de datos está sellada.');
+  }
+  return activeDb;
+}
+
+export function openEncryptedDatabase(dekHex: string): void {
+  if (activeDb) return;
+  if (!/^[0-9a-fA-F]{64}$/.test(dekHex)) {
+    throw new Error('DEK inválida.');
+  }
+
+  const targetDbPath = getDatabasePath();
+  fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
+  const instance = new Database(targetDbPath);
+  try {
+    // 1) Declarar cipher y key ANTES de WAL o cualquier consulta
+    instance.pragma("cipher='sqlcipher'");
+    instance.pragma('legacy=4');
+    instance.pragma(`key="x'${dekHex}'"`);
+
+    // 2) Verificación inmediata de descifrado
+    instance.prepare('SELECT count(*) AS total FROM sqlite_master').get();
+
+    // 3) Habilitar WAL y claves foráneas
+    instance.pragma('journal_mode = WAL');
+    instance.pragma('foreign_keys = ON');
+
+    activeDb = instance;
+    initDatabase();
+  } catch (err) {
+    try {
+      instance.close();
+    } catch {
+      // ignorar error al cerrar instancia fallida
+    }
+    activeDb = null;
+    throw err;
+  }
+}
+
+export function closeDatabase(): void {
+  if (!activeDb) return;
+  try {
+    activeDb.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // continuar con el cierre incluso si el checkpoint falla
+  }
+  try {
+    activeDb.close();
+  } finally {
+    activeDb = null;
+  }
+}
+
+function copySqliteGroupIfExists(srcBase: string, destDir: string): void {
+  for (const suffix of ['', '-wal', '-shm']) {
+    const src = `${srcBase}${suffix}`;
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, path.join(destDir, path.basename(src)));
+    }
+  }
+}
+
+function removeWalSidecars(baseFile: string): void {
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${baseFile}${suffix}`;
+    if (fs.existsSync(sidecar)) {
+      fs.unlinkSync(sidecar);
+    }
+  }
+}
+
+/**
+ * Inicializa la bóveda SQLCipher por primera vez.
+ * Si existe una BD en texto plano, consolida WAL, genera respaldo intacto, cifra la copia,
+ * valida integrity_check y reemplaza erp_database.sqlite atómicamente antes de abrirla en RAM.
+ */
+export function setupOrMigrateVaultDatabase(masterPassword: string): {
+  dekHex: string;
+  recoveryCode: string;
+  migratedFromPlain: boolean;
+  backupFolder: string | null;
+} {
+  if (isVaultInitialized()) {
+    throw new Error('La bóveda ya está inicializada.');
+  }
+
+  const targetDbPath = getDatabasePath();
+  const dataDir = getDataDir();
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const { dekHex, recoveryCode, envelope } = buildVaultEnvelope(masterPassword);
+
+  if (!fs.existsSync(targetDbPath)) {
+    saveVaultEnvelope(envelope);
+    openEncryptedDatabase(dekHex);
+    return {
+      dekHex,
+      recoveryCode,
+      migratedFromPlain: false,
+      backupFolder: null
+    };
+  }
+
+  if (!isPlainSqliteFile(targetDbPath)) {
+    throw new Error('El archivo erp_database.sqlite existente no es SQLite plano o ya está cifrado sin vault.key.json.');
+  }
+
+  const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 15);
+  const backupFolder = path.join(dataDir, `backup_pre_sqlcipher_${ts}`);
+  fs.mkdirSync(backupFolder, { recursive: true });
+  copySqliteGroupIfExists(targetDbPath, backupFolder);
+
+  const migratingPath = path.join(dataDir, 'erp_database.migrating.sqlite');
+  for (const suffix of ['', '-wal', '-shm']) {
+    const src = `${targetDbPath}${suffix}`;
+    const dst = `${migratingPath}${suffix}`;
+    if (fs.existsSync(dst)) fs.unlinkSync(dst);
+    if (fs.existsSync(src)) fs.copyFileSync(src, dst);
+  }
+
+  try {
+    const tmpDb = new Database(migratingPath);
+    try {
+      tmpDb.pragma('wal_checkpoint(TRUNCATE)');
+      tmpDb.pragma('journal_mode = DELETE');
+      tmpDb.pragma("cipher='sqlcipher'");
+      tmpDb.pragma('legacy=4');
+      tmpDb.pragma(`rekey="x'${dekHex}'"`);
+    } finally {
+      tmpDb.close();
+    }
+
+    const verifyDb = new Database(migratingPath);
+    try {
+      verifyDb.pragma("cipher='sqlcipher'");
+      verifyDb.pragma('legacy=4');
+      verifyDb.pragma(`key="x'${dekHex}'"`);
+      const integrity = verifyDb.pragma('integrity_check', { simple: true });
+      if (integrity !== 'ok') {
+        throw new Error(`Integrity check falló: ${String(integrity)}`);
+      }
+      const tablesCount = verifyDb
+        .prepare("SELECT count(*) as c FROM sqlite_master WHERE type='table'")
+        .get() as { c: number };
+      if (!tablesCount || tablesCount.c <= 0) {
+        throw new Error('La base de datos migrada no contiene tablas.');
+      }
+    } finally {
+      verifyDb.close();
+    }
+
+    removeWalSidecars(targetDbPath);
+    removeWalSidecars(migratingPath);
+    fs.renameSync(migratingPath, targetDbPath);
+    saveVaultEnvelope(envelope);
+    openEncryptedDatabase(dekHex);
+
+    return {
+      dekHex,
+      recoveryCode,
+      migratedFromPlain: true,
+      backupFolder
+    };
+  } catch (err) {
+    removeWalSidecars(migratingPath);
+    if (fs.existsSync(migratingPath)) {
+      try {
+        fs.unlinkSync(migratingPath);
+      } catch {
+        // ignorar limpieza fallida
+      }
+    }
+    throw err;
+  }
+}
 
 export function initDatabase() {
+  const db = getDb();
   db.exec(`
     -- Configuración general del local
     CREATE TABLE IF NOT EXISTS company_config (
@@ -53,6 +238,7 @@ export function initDatabase() {
       batches TEXT DEFAULT '[]',
       is_intermediate_recipe INTEGER DEFAULT 0,
       recipe_id TEXT,
+      metadata TEXT DEFAULT '{}',
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -198,6 +384,8 @@ export function initDatabase() {
       default_unit TEXT DEFAULT 'und',
       default_qty REAL DEFAULT 1,
       is_slot_category INTEGER DEFAULT 0,
+      default_lead_time_days REAL,
+      default_shelf_life_days REAL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -209,7 +397,35 @@ export function initDatabase() {
       role TEXT NOT NULL,
       pin_hash TEXT NOT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
+      must_change_pin INTEGER NOT NULL DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Sesiones activas revocables (cookies HttpOnly)
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      jti TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      ip TEXT,
+      user_agent TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      expires_at INTEGER NOT NULL,
+      revoked_at DATETIME
+    );
+
+    -- Bitácora de auditoría de seguridad inmutable (append-only)
+    CREATE TABLE IF NOT EXISTS security_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      event_type TEXT NOT NULL,
+      actor_id TEXT,
+      actor_name TEXT,
+      actor_role TEXT,
+      ip TEXT,
+      target_id TEXT,
+      outcome TEXT NOT NULL,
+      metadata_json TEXT DEFAULT '{}'
     );
 
     -- Configuración de seguridad (require_auth = 0 por defecto en LAN)
@@ -233,9 +449,19 @@ export function initDatabase() {
   // Migraciones seguras para columnas agregadas
   try {
     const ingTableInfo = db.prepare("PRAGMA table_info(ingredients)").all() as any[];
-    const hasIcon = ingTableInfo.some(col => col.name === 'icon');
-    if (!hasIcon) {
+    if (!ingTableInfo.some(col => col.name === 'icon')) {
       db.prepare("ALTER TABLE ingredients ADD COLUMN icon TEXT").run();
+    }
+    if (!ingTableInfo.some(col => col.name === 'metadata')) {
+      db.prepare("ALTER TABLE ingredients ADD COLUMN metadata TEXT DEFAULT '{}'").run();
+    }
+
+    const catTableInfo = db.prepare("PRAGMA table_info(ingredient_categories)").all() as any[];
+    if (!catTableInfo.some(col => col.name === 'default_lead_time_days')) {
+      db.prepare("ALTER TABLE ingredient_categories ADD COLUMN default_lead_time_days REAL").run();
+    }
+    if (!catTableInfo.some(col => col.name === 'default_shelf_life_days')) {
+      db.prepare("ALTER TABLE ingredient_categories ADD COLUMN default_shelf_life_days REAL").run();
     }
 
     const activeTablesInfo = db.prepare("PRAGMA table_info(active_tables)").all() as any[];
@@ -244,6 +470,11 @@ export function initDatabase() {
     }
     if (!activeTablesInfo.some(col => col.name === 'merged_children')) {
       db.prepare("ALTER TABLE active_tables ADD COLUMN merged_children TEXT DEFAULT '[]'").run();
+    }
+
+    const staffUsersInfo = db.prepare("PRAGMA table_info(staff_users)").all() as any[];
+    if (!staffUsersInfo.some(col => col.name === 'must_change_pin')) {
+      db.prepare("ALTER TABLE staff_users ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0").run();
     }
   } catch (err) {
     console.error('Error verificando migraciones de columnas:', err);

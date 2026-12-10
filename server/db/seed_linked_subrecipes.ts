@@ -1,4 +1,5 @@
-import { db } from './database.js';
+import { getDb, openEncryptedDatabase } from './database.js';
+import { isVaultInitialized, unwrapVaultDek } from '../security/vaultService.js';
 import type { BomItem, MenuConfig, Product } from '../../src/types/index.js';
 
 interface SubrecipeSpec {
@@ -110,6 +111,16 @@ const SUBRECIPES: SubrecipeSpec[] = [
 ];
 
 function seedLinkedSubrecipes() {
+  if (isVaultInitialized()) {
+    const secret = (process.env.VAULT_MASTER_PASSWORD || '').trim();
+    if (!secret) {
+      throw new Error('Bóveda cifrada: define VAULT_MASTER_PASSWORD en entorno para ejecutar este script CLI.');
+    }
+    openEncryptedDatabase(unwrapVaultDek(secret, 'master'));
+  } else {
+    throw new Error('Bóveda no inicializada todavía. Configura la bóveda primero al iniciar GastroERP.');
+  }
+  const db = getDb();
   const ingredientRows = db
     .prepare('SELECT id, cost_per_unit, unit FROM ingredients')
     .all() as Array<{ id: string; cost_per_unit: number; unit: string }>;

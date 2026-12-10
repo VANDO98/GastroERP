@@ -650,6 +650,17 @@ export const PosTransferModal: React.FC<TransferModalProps> = ({
         <p className="text-xs text-slate-500">
           Trasladar toda la comanda de <b>{fromTable.tableName}</b> (S/ {fromTable.total.toFixed(2)}) hacia una mesa libre:
         </p>
+        {(fromTable.mergedChildren || []).length > 0 && (
+          <div
+            className={`p-2.5 rounded-xl border text-[11px] font-bold ${
+              isLight
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+            }`}
+          >
+            Esta mesa está unida con otras mesas del salón. Al trasladar la cuenta a una mesa individual, las mesas originales se liberarán y separarán automáticamente.
+          </div>
+        )}
         {freeTables.length === 0 ? (
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-500 font-bold">
             No hay mesas libres disponibles para el traslado.

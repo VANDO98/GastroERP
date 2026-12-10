@@ -1,7 +1,5 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import type Database from 'better-sqlite3-multiple-ciphers';
 
 export type StaffRole = 'admin' | 'caja' | 'mozo' | 'barra';
 
@@ -9,38 +7,28 @@ export interface AuthUserPayload {
   id: string;
   name: string;
   role: StaffRole;
+  jti: string;
   exp: number;
 }
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const secretFilePath = path.resolve(__dirname, '../../data/.auth_secret');
+export const AUTH_COOKIE_NAME = 'gastro_session';
 
-let cachedSecret: string | null = null;
+// Secreto HMAC en RAM por ciclo de bóveda (si no hay AUTH_SECRET fijo en entorno)
+// Al regenerarse al sellar/reabrir la bóveda, invalida cualquier token previo automáticamente.
+let runtimeEphemeralSecret: string | null = null;
+
+export function resetAuthSecretInMemory(): void {
+  runtimeEphemeralSecret = crypto.randomBytes(32).toString('hex');
+}
 
 function getAuthSecret(): string {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.trim().length >= 16) {
     return process.env.AUTH_SECRET.trim();
   }
-  if (cachedSecret) return cachedSecret;
-
-  try {
-    if (fs.existsSync(secretFilePath)) {
-      const stored = fs.readFileSync(secretFilePath, 'utf8').trim();
-      if (stored.length >= 32) {
-        cachedSecret = stored;
-        return cachedSecret;
-      }
-    }
-    fs.mkdirSync(path.dirname(secretFilePath), { recursive: true });
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(secretFilePath, generated, { encoding: 'utf8', mode: 0o600 });
-    cachedSecret = generated;
-    return cachedSecret;
-  } catch {
-    cachedSecret = crypto.randomBytes(32).toString('hex');
-    return cachedSecret;
+  if (!runtimeEphemeralSecret) {
+    runtimeEphemeralSecret = crypto.randomBytes(32).toString('hex');
   }
+  return runtimeEphemeralSecret;
 }
 
 export function hashPin(pin: string): string {
@@ -78,19 +66,30 @@ function base64UrlDecode(input: string): string {
   return Buffer.from(padded, 'base64').toString('utf8');
 }
 
-export function signToken(user: { id: string; name: string; role: StaffRole }, ttlSeconds = 12 * 3600): string {
+export function signToken(user: { id: string; name: string; role: StaffRole }, ttlSeconds = 12 * 3600): {
+  token: string;
+  jti: string;
+  exp: number;
+} {
+  const jti = crypto.randomBytes(16).toString('hex');
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
   const payload: AuthUserPayload = {
     id: user.id,
     name: user.name,
     role: user.role,
-    exp: Math.floor(Date.now() / 1000) + ttlSeconds
+    jti,
+    exp
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = crypto
     .createHmac('sha256', getAuthSecret())
     .update(encodedPayload)
     .digest();
-  return `${encodedPayload}.${base64UrlEncode(signature)}`;
+  return {
+    token: `${encodedPayload}.${base64UrlEncode(signature)}`,
+    jti,
+    exp
+  };
 }
 
 export function verifyToken(token: string): AuthUserPayload | null {
@@ -113,10 +112,54 @@ export function verifyToken(token: string): AuthUserPayload | null {
     }
 
     const parsed = JSON.parse(base64UrlDecode(encodedPayload)) as AuthUserPayload;
-    if (!parsed || !parsed.id || !parsed.role || !parsed.exp) return null;
+    if (!parsed || !parsed.id || !parsed.role || !parsed.jti || !parsed.exp) return null;
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
     return parsed;
   } catch {
     return null;
   }
+}
+
+export function verifyActiveSessionToken(db: Database.Database, token: string): AuthUserPayload | null {
+  const payload = verifyToken(token);
+  if (!payload) return null;
+  try {
+    const row = db
+      .prepare('SELECT jti, revoked_at, expires_at FROM auth_sessions WHERE jti = ?')
+      .get(payload.jti) as { jti: string; revoked_at: string | null; expires_at: number } | undefined;
+    if (!row || row.revoked_at !== null) return null;
+    if (row.expires_at < Math.floor(Date.now() / 1000)) return null;
+    db.prepare('UPDATE auth_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE jti = ?').run(payload.jti);
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const key = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export function buildSessionCookieHeader(token: string, maxAgeSeconds: number, isSecure: boolean): string {
+  const secureFlag = isSecure ? '; Secure' : '';
+  return `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${secureFlag}`;
+}
+
+export function buildClearSessionCookieHeader(isSecure: boolean): string {
+  const secureFlag = isSecure ? '; Secure' : '';
+  return `${AUTH_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureFlag}`;
 }

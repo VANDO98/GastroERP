@@ -115,8 +115,11 @@ export const KdsModule: React.FC = () => {
     updateItemSourceType,
     ingredients,
     menuConfig,
-    toppingsMaster
+    toppingsMaster,
+    currentUser
   } = useApp();
+  const canDispatchKds =
+    !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja' || currentUser.role === 'barra';
   const [currentTime, setCurrentTime] = useState<number>(Date.now());
   const [stationFilter, setStationFilter] = useState<'all' | 'fria' | 'caliente'>('all');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -372,11 +375,20 @@ export const KdsModule: React.FC = () => {
               Meta innegociable: &lt; 3 minutos por comanda
             </span>
           </div>
-          <h2 className={`text-xl font-black mt-1 flex items-center gap-2 ${isLight ? 'text-slate-900' : 'text-white'}`}>
+          <h2 className={`text-xl font-black mt-1 flex items-center gap-2 flex-wrap ${isLight ? 'text-slate-900' : 'text-white'}`}>
             <span>Comandas en Preparación</span>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-orange-500 text-white font-mono">
               {kdsOrders.length} activas
             </span>
+            {!canDispatchKds && (
+              <span className={`text-[11px] px-2.5 py-0.5 rounded-full border font-bold ${
+                isLight
+                  ? 'bg-sky-100 text-sky-900 border-sky-300'
+                  : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+              }`}>
+                Solo visualización (Mozo)
+              </span>
+            )}
           </h2>
         </div>
 
@@ -407,7 +419,7 @@ export const KdsModule: React.FC = () => {
             ))}
           </div>
 
-          {kdsRecallCount > 0 && (
+          {canDispatchKds && kdsRecallCount > 0 && (
             <button
               type="button"
               onClick={recallLastKdsDispatch}
@@ -619,19 +631,21 @@ export const KdsModule: React.FC = () => {
                                   </span>
                                 )}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => markSingleKdsItemReady(order.tableId, item.id)}
-                                title="Marcar solo este ítem como despachado"
-                                className={`px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 inline-flex items-center gap-1 transition-all cursor-pointer ${
-                                  isLight
-                                    ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-300'
-                                    : 'bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/30'
-                                }`}
-                              >
-                                <Check className="w-3 h-3" />
-                                <span>Listo</span>
-                              </button>
+                              {canDispatchKds && (
+                                <button
+                                  type="button"
+                                  onClick={() => markSingleKdsItemReady(order.tableId, item.id)}
+                                  title="Marcar solo este ítem como despachado"
+                                  className={`px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 inline-flex items-center gap-1 transition-all cursor-pointer ${
+                                    isLight
+                                      ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-300'
+                                      : 'bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/30'
+                                  }`}
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>Listo</span>
+                                </button>
+                              )}
                             </div>
 
                             {item.notes && (
@@ -976,8 +990,9 @@ export const KdsModule: React.FC = () => {
                                         }`}>
                                           <button
                                             type="button"
-                                            onClick={() => updateItemSourceType(order.tableId, item.id, 'fruta_fresca', p.fruitId)}
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all flex items-center gap-1 ${
+                                            disabled={!canDispatchKds}
+                                            onClick={() => canDispatchKds && updateItemSourceType(order.tableId, item.id, 'fruta_fresca', p.fruitId)}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all flex items-center gap-1 disabled:opacity-60 disabled:cursor-default ${
                                               !isPulpForThisFruit
                                                 ? 'bg-emerald-600 text-white shadow-sm'
                                                 : isLight ? 'text-slate-600 hover:text-slate-900' : 'text-slate-400 hover:text-slate-200'
@@ -992,8 +1007,9 @@ export const KdsModule: React.FC = () => {
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => updateItemSourceType(order.tableId, item.id, 'pulpa_rescate', p.fruitId)}
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all flex items-center gap-1 ${
+                                            disabled={!canDispatchKds}
+                                            onClick={() => canDispatchKds && updateItemSourceType(order.tableId, item.id, 'pulpa_rescate', p.fruitId)}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all flex items-center gap-1 disabled:opacity-60 disabled:cursor-default ${
                                               isPulpForThisFruit
                                                 ? 'bg-purple-600 text-white shadow-sm'
                                                 : isLight ? 'text-slate-600 hover:text-purple-700' : 'text-slate-400 hover:text-purple-300'
@@ -1046,13 +1062,25 @@ export const KdsModule: React.FC = () => {
                 <div className={`p-3 border-t ${
                   isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/40 border-slate-800'
                 }`}>
-                  <button
-                    onClick={() => markKdsItemsReady(order.tableId)}
-                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-extrabold text-xs rounded-2xl shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer"
-                  >
-                    <Check className="w-4 h-4 stroke-[3]" />
-                    <span>MARCAR LISTO / DESPACHADO</span>
-                  </button>
+                  {canDispatchKds ? (
+                    <button
+                      onClick={() => markKdsItemsReady(order.tableId)}
+                      className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-extrabold text-xs rounded-2xl shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    >
+                      <Check className="w-4 h-4 stroke-[3]" />
+                      <span>MARCAR LISTO / DESPACHADO</span>
+                    </button>
+                  ) : (
+                    <div
+                      className={`w-full py-2.5 rounded-2xl border text-center text-[11px] font-bold ${
+                        isLight
+                          ? 'bg-slate-100 border-slate-200 text-slate-600'
+                          : 'bg-slate-900 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      Solo visualización (Mozo) — Despacho exclusivo de Barra o Caja
+                    </div>
+                  )}
                 </div>
               </div>
             );
