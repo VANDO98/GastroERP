@@ -37,6 +37,7 @@ export const CashShiftPanel: React.FC = () => {
   const [countedCashInput, setCountedCashInput] = useState<string>('');
   const [closeNotes, setCloseNotes] = useState<string>('');
   const [lastClosedReport, setLastClosedReport] = useState<CashShift | null>(null);
+  const [panelError, setPanelError] = useState<string | null>(null);
 
   const liveMetrics = useMemo(() => {
     if (!activeCashShift) {
@@ -106,22 +107,48 @@ export const CashShiftPanel: React.FC = () => {
 
   const handleOpenShift = (e: React.FormEvent) => {
     e.preventDefault();
-    const amount = Math.max(0, Number(openingCashInput) || 0);
-    openCashShift(amount, openedByInput);
+    const rawAmount = openingCashInput.trim();
+    const amount = rawAmount === '' ? 0 : Number(rawAmount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      setPanelError('El fondo inicial de caja debe ser un monto numérico mayor o igual a S/ 0.00.');
+      return;
+    }
+    const responsible = openedByInput.trim();
+    if (!responsible) {
+      setPanelError('Debes indicar el responsable del turno para abrir la caja.');
+      return;
+    }
+    setPanelError(null);
+    openCashShift(Number(amount.toFixed(2)), responsible);
     setLastClosedReport(null);
   };
 
   const handleAddMovement = (e: React.FormEvent) => {
     e.preventDefault();
-    const amt = Number(movAmount) || 0;
-    if (amt <= 0 || !movReason.trim()) return;
-    addCashMovement(movType, amt, movReason);
+    const amt = Number(movAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setPanelError('El monto del movimiento de caja chica debe ser mayor a S/ 0.00.');
+      return;
+    }
+    if (!movReason.trim()) {
+      setPanelError('Indica el motivo del movimiento antes de registrarlo.');
+      return;
+    }
+    setPanelError(null);
+    addCashMovement(movType, Number(amt.toFixed(2)), movReason.trim());
     setMovAmount('');
     setMovReason('');
   };
 
   const handleCloseShift = () => {
-    const closed = closeCashShift(parsedCounted, closeNotes);
+    const finalCounted =
+      countedCashInput.trim() === '' ? liveMetrics.expectedCash : Number(countedCashInput);
+    if (!Number.isFinite(finalCounted) || finalCounted < 0) {
+      setPanelError('El efectivo contado físicamente debe ser un número válido mayor o igual a S/ 0.00.');
+      return;
+    }
+    setPanelError(null);
+    const closed = closeCashShift(Number(finalCounted.toFixed(2)), closeNotes.trim());
     if (closed) {
       setLastClosedReport(closed);
       setCountedCashInput('');
@@ -131,6 +158,28 @@ export const CashShiftPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {panelError && (
+        <div
+          role="alert"
+          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 text-xs font-bold ${
+            isLight
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
+            <span>{panelError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPanelError(null)}
+            className="px-2 py-1 rounded-lg hover:bg-rose-500/10 cursor-pointer"
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
       {!activeCashShift ? (
         <div
           className={`p-6 rounded-3xl border max-w-xl ${

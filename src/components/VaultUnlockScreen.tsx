@@ -123,6 +123,7 @@ export const VaultUnlockScreen: React.FC<VaultUnlockScreenProps> = ({
 
   const handlePrintRecovery = () => {
     if (!setupResult) return;
+    const safeRecoveryCode = String(setupResult.recoveryCode || '').replace(/[^A-Z0-9-]/gi, '');
     const win = window.open('', '_blank', 'width=560,height=420');
     if (!win) return;
     win.document.open();
@@ -137,7 +138,7 @@ export const VaultUnlockScreen: React.FC<VaultUnlockScreenProps> = ({
 <body>
   <h2>Código de Recuperación de Bóveda — GastroERP</h2>
   <p>Guarda este documento impreso fuera de la PC del local. Permite descifrar la base de datos SQLCipher si olvidas tu contraseña maestra.</p>
-  <div class="box"><div class="code">${setupResult.recoveryCode}</div></div>
+  <div class="box"><div class="code">${safeRecoveryCode}</div></div>
   <p style="font-size:12px;color:#475569;">Fecha de emisión: ${new Date().toLocaleString('es-PE')}</p>
 </body></html>`);
     win.document.close();

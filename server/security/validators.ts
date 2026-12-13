@@ -92,6 +92,27 @@ export function validateOrderPayload(body: unknown): ValidationResult<Record<str
   if (o.discountAmount !== undefined && !isNonNegFinite(Number(o.discountAmount))) {
     return { ok: false, error: 'Descuento inválido en la orden.' };
   }
+  if (o.cashReceived !== undefined && o.cashReceived !== null && !isNonNegFinite(Number(o.cashReceived))) {
+    return { ok: false, error: 'Monto recibido en efectivo inválido en la orden.' };
+  }
+  if (o.cashChange !== undefined && o.cashChange !== null && !isNonNegFinite(Number(o.cashChange))) {
+    return { ok: false, error: 'Vuelto inválido en la orden.' };
+  }
+  if (o.paymentMethod === 'mixto') {
+    const bd = o.paymentBreakdown;
+    if (!bd || typeof bd !== 'object' || Array.isArray(bd)) {
+      return { ok: false, error: 'El pago mixto requiere desglose de montos.' };
+    }
+    const ef = Number(bd.efectivo ?? 0);
+    const yp = Number(bd.yape_plin ?? 0);
+    const tj = Number(bd.tarjeta ?? 0);
+    if (!isNonNegFinite(ef) || !isNonNegFinite(yp) || !isNonNegFinite(tj)) {
+      return { ok: false, error: 'El desglose de pago mixto no puede contener montos negativos o inválidos.' };
+    }
+    if (Math.abs((ef + yp + tj) - Number(o.total)) > 0.05) {
+      return { ok: false, error: 'La suma del desglose mixto debe coincidir con el total de la orden.' };
+    }
+  }
   return {
     ok: true,
     data: {
@@ -176,16 +197,29 @@ export function validateCashShiftPayload(body: unknown): ValidationResult<Record
   }
   const s = body as Record<string, any>;
   const openingCash = Number(s.openingCash ?? 0);
-  if (!isNonNegFinite(openingCash)) {
+  if (typeof s.openingCash === 'boolean' || s.openingCash === '' || s.openingCash === null || !isNonNegFinite(openingCash)) {
     return { ok: false, error: 'Monto de apertura inválido.' };
   }
-  if (s.countedCash !== undefined && s.countedCash !== null && !isNonNegFinite(Number(s.countedCash))) {
+  if (s.status === 'cerrado') {
+    if (s.countedCash === undefined || s.countedCash === null || typeof s.countedCash === 'boolean' || !isNonNegFinite(Number(s.countedCash))) {
+      return { ok: false, error: 'El cierre de caja requiere un monto contado válido y no negativo.' };
+    }
+  } else if (s.countedCash !== undefined && s.countedCash !== null && !isNonNegFinite(Number(s.countedCash))) {
     return { ok: false, error: 'Monto contado inválido.' };
   }
   if (Array.isArray(s.movements)) {
     for (const mv of s.movements) {
-      if (!mv || typeof mv !== 'object' || !isNonNegFinite(Number(mv.amount))) {
+      if (!mv || typeof mv !== 'object') {
+        return { ok: false, error: 'Movimiento de caja inválido.' };
+      }
+      if (mv.type !== 'ingreso' && mv.type !== 'egreso') {
+        return { ok: false, error: 'Tipo de movimiento de caja inválido.' };
+      }
+      if (!isPosFinite(Number(mv.amount))) {
         return { ok: false, error: 'Movimiento de caja con monto inválido.' };
+      }
+      if (!cleanString(mv.reason, 160)) {
+        return { ok: false, error: 'Todo movimiento de caja debe indicar un motivo válido.' };
       }
     }
   }
@@ -210,6 +244,10 @@ export function validateIngredientsArray(body: unknown): ValidationResult<any[]>
     if (!ing || typeof ing !== 'object') {
       return { ok: false, error: 'Elemento de insumo inválido.' };
     }
+    const id = cleanString(ing.id, 80);
+    if (!id) {
+      return { ok: false, error: 'Cada insumo debe tener identificador válido.' };
+    }
     const name = cleanString(ing.name, 160);
     if (!name) {
       return { ok: false, error: 'Cada insumo debe tener nombre válido.' };
@@ -222,6 +260,16 @@ export function validateIngredientsArray(body: unknown): ValidationResult<any[]>
     }
     if (!isFiniteNum(Number(ing.stock)) || !isNonNegFinite(Number(ing.minStock)) || !isNonNegFinite(Number(ing.costPerUnit))) {
       return { ok: false, error: `Valores numéricos inválidos en insumo "${name}".` };
+    }
+    if (ing.batches !== undefined) {
+      if (!Array.isArray(ing.batches)) {
+        return { ok: false, error: `Lotes inválidos en insumo "${name}".` };
+      }
+      for (const b of ing.batches) {
+        if (!b || typeof b !== 'object' || !isNonNegFinite(Number(b.remainingQty)) || !isNonNegFinite(Number(b.unitCost))) {
+          return { ok: false, error: `Lote con cantidad o costo inválido en insumo "${name}".` };
+        }
+      }
     }
   }
   return { ok: true, data: body };

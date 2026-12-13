@@ -1,21 +1,23 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  Plus, Minus, Trash2, CreditCard, Banknote, QrCode, User, Coffee, Send, Package, Sparkles, AlertTriangle,
-  ArrowLeft, ChevronRight, X, Link2, Unlink, Search, Printer, ArrowRightLeft, Power, Layers
+  Plus, Sparkles, AlertTriangle,
+  ArrowLeft, ChevronRight, X, Link2, Unlink, Search, ArrowRightLeft, Power
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useApp } from '../context/AppContext';
 import type { Product, QuickModifier, OrderItem, OrderItemModifier, Combo, BomItem, SelectedFlavorSlot, SelectedServing, Order } from '../types';
 import { ColorFigure } from './ui/ColorFigure';
 import { SodaIcon } from './ui/SodaIcons';
-import type { CupSizesData, SodaTableData } from '../lib/colorfigures/figures';
-import { buildCupSizeOptions, getEffectiveBomMultiplier, getServingEmoji } from '../lib/servingHelpers';
+import type { SodaTableData } from '../lib/colorfigures/figures';
 import {
   PosCheckoutModal,
   PosVoidModal,
   PosTransferModal,
   PosTicketModal
 } from './PosOperationalModals';
+import { PosCartSummaryPanel } from './pos/PosCartSummaryPanel';
+import { PosProductCustomizeModal } from './pos/PosProductCustomizeModal';
+import { PosMergeTablesModal } from './pos/PosMergeTablesModal';
 
 interface PosModuleProps {
   onNavigateToCash?: () => void;
@@ -1491,356 +1493,38 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
             )}
           </div>
         </div>
-        <div className={`w-full lg:w-96 flex flex-col justify-between border-t lg:border-t-0 lg:border-l shadow-2xl h-full min-h-0 shrink-0 ${
-          isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-800'
-        } ${mobileTab === 'menu' ? 'hidden lg:flex' : 'flex'}`}>
-          <div className={'p-3 border-b flex items-center justify-between ' + (isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950/60 border-slate-800')}>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded-full bg-orange-500 animate-pulse"></div>
-              <div>
-                <h2 className={'font-black text-sm flex items-center gap-2 ' + (isLight ? 'text-slate-900' : 'text-white')}>
-                  <span>Comanda {activeTable.tableName}</span>
-                  <span className={'text-[10px] font-mono uppercase px-2 py-0.5 rounded-full font-bold ' + (isLight ? 'bg-slate-200 text-slate-800' : 'bg-slate-800 text-slate-300')}>
-                    {activeTable.status.replace('_', ' ')}
-                  </span>
-                </h2>
-                <span className="text-[10px] text-slate-500 font-semibold">
-                  {activeTable.items.length} {activeTable.items.length === 1 ? 'producto' : 'productos'}
-                </span>
-              </div>
-            </div>
-            {activeTable.items.length > 0 && (
-              <button onClick={clearActiveTable} className="text-xs text-rose-500 hover:text-rose-600 p-1 flex items-center gap-1 font-bold">
-                <Trash2 className="w-3.5 h-3.5" /> Vaciar
-              </button>
-            )}
-          </div>
-
-          <div className={'px-3 py-2 border-b flex items-center justify-between ' + (isLight ? 'bg-slate-50/70 border-slate-300' : 'bg-slate-950/40 border-slate-800')}>
-            <div className="flex items-center gap-2">
-              <Package className="w-4 h-4 text-purple-500" />
-              <div>
-                <span className={'text-xs font-bold ' + (isLight ? 'text-slate-900' : 'text-white')}>Descartables Pedido</span>
-                <p className="text-[10px] text-slate-500">Vasos y cajas de receta</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowManualDisposablesModal(true)}
-                className="px-2 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/40 text-purple-700 dark:text-purple-300 text-[11px] font-bold border border-purple-500/30"
-              >
-                + Táper/Bolsa
-              </button>
-              <button
-                onClick={handleToggleDisposables}
-                className={'w-11 h-6 rounded-full p-1 transition-all flex items-center ' + (activeTable.enableDisposables ? 'bg-purple-600 justify-end' : 'bg-slate-400 dark:bg-slate-700 justify-start')}
-              >
-                <div className="w-4 h-4 rounded-full bg-white shadow-md"></div>
-              </button>
-            </div>
-          </div>
-
-          <div className={'px-3 py-2 border-b flex items-center gap-2 ' + (isLight ? 'bg-white border-slate-300' : 'bg-slate-950/20 border-slate-800/60')}>
-            <User className="w-4 h-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Cliente / Nota de mesa..."
-              value={localCustomerName}
-              onChange={e => handleCustomerNameChange(e.target.value)}
-              className={'w-full bg-transparent text-xs placeholder-slate-400 focus:outline-none font-semibold ' + (isLight ? 'text-slate-900' : 'text-white')}
-            />
-          </div>
-
-          <div className={'flex-1 overflow-y-auto p-2 space-y-1.5 divide-y ' + (isLight ? 'divide-slate-200' : 'divide-slate-800/40')}>
-            {activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center p-6 text-center">
-                <Coffee className="w-10 h-10 text-slate-400 mb-2" />
-                <p className={'text-sm font-bold ' + (isLight ? 'text-slate-700' : 'text-slate-400')}>Mesa libre</p>
-                <p className="text-xs text-slate-500 mt-1">Toca productos del menú para tomar pedido.</p>
-              </div>
-            ) : (
-              <>
-                {activeTable.items.map(item => {
-                  const missingIngBom = item.recipeBom?.find(b => {
-                    const ing = ingredients.find(i => i.id === b.ingredientId);
-                    return ing && (ing.stock < (b.quantity * item.quantity) || ing.stock <= 0);
-                  });
-                  const missingIng = missingIngBom ? ingredients.find(i => i.id === missingIngBom.ingredientId) : null;
-
-                  return (
-                  <div key={item.id} className="pt-2 flex items-start justify-between gap-2">
-                    <div className="flex-1">
-                      <div className="flex items-baseline justify-between">
-                        <span className={'font-black text-xs flex items-center gap-1.5 ' + (isLight ? 'text-slate-900' : 'text-slate-100')}>
-                          <span>{item.name}</span>
-                          {item.isCombo && (
-                            <span className="text-[9px] bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-1.5 py-0.2 rounded font-bold">
-                              COMBO
-                            </span>
-                          )}
-                        </span>
-                        <span className={'text-xs font-black ' + (isLight ? 'text-emerald-700' : 'text-amber-300')}>S/ {item.itemTotal.toFixed(2)}</span>
-                      </div>
-                      {item.isCombo && item.comboItems && (
-                        <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {item.comboItems.map(ci => `${ci.quantity}x ${ci.name}`).join(' + ')}
-                        </div>
-                      )}
-                      {item.selectedSlots && item.selectedSlots.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {item.selectedSlots.map((s, sIdx) => (
-                            <span key={sIdx} className="text-[10px] bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 px-2 py-0.5 rounded-lg border border-cyan-500/30 font-bold flex items-center gap-1">
-                              <span>✨</span>
-                              <span>{s.slotLabel ? `${s.slotLabel}: ` : ''}{s.ingredientName}</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {item.selectedServing && (() => {
-                        const sMult = getEffectiveBomMultiplier(item.selectedServing);
-                        return (
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5 flex items-center gap-1 flex-wrap">
-                            <span>{getServingEmoji(item.selectedServing.name, item.selectedServing.visualKind)}</span>
-                            <span>Servir: {item.selectedServing.name}</span>
-                            {sMult !== 1 && (
-                              <span className="px-1 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-mono font-black">
-                                ×{sMult}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                      {item.selectedModifiers.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {item.selectedModifiers.map(mod => (
-                            <span key={mod.id} className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.2 rounded border border-slate-300 dark:border-slate-700 font-medium">
-                              {mod.label} {mod.priceDelta > 0 && ('(+S/' + mod.priceDelta + ')')}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {item.notes && (
-                        <div className="mt-1 text-[10px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1 bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
-                          <span>📝</span>
-                          <span>{item.notes}</span>
-                        </div>
-                      )}
-
-                      {missingIng && (
-                        <div className="flex items-center gap-1.5 text-[10px] text-amber-700 dark:text-amber-400 font-bold bg-amber-500/15 px-2 py-1 rounded-lg border border-amber-500/30 mt-1.5">
-                          <AlertTriangle className="w-3 h-3 text-amber-500 flex-shrink-0" />
-                          <span>Kárdex: {missingIng.name} ({missingIng.stock} {missingIng.unit}) — Verificar con barra</span>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2 mt-2">
-                        <div className={'flex items-center rounded-xl p-0.5 border ' + (isLight ? 'bg-slate-100 border-slate-300' : 'bg-slate-800 border-slate-700')}>
-                          <button type="button" onClick={() => updateItemQuantity(item.id, -1)} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold cursor-pointer"><Minus className="w-3.5 h-3.5" /></button>
-                          <span className={'px-2.5 text-xs font-black min-w-[24px] text-center ' + (isLight ? 'text-slate-900' : 'text-white')}>{item.quantity}</span>
-                          <button type="button" onClick={() => updateItemQuantity(item.id, 1)} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold cursor-pointer"><Plus className="w-3.5 h-3.5" /></button>
-                        </div>
-                        <button type="button" onClick={() => removeItemFromTable(item.id)} className="text-[11px] text-slate-500 hover:text-rose-500 px-2 py-1.5 font-semibold cursor-pointer">Quitar</button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-
-                {activeTable.enableDisposables && activeTable.items.length > 0 && (
-                  <div className="pt-2 flex items-center justify-between text-xs bg-cyan-50 dark:bg-cyan-950/20 p-2 rounded-xl border border-cyan-200 dark:border-cyan-900/40">
-                    <div>
-                      <span className="font-bold text-cyan-700 dark:text-cyan-300 flex items-center gap-1">
-                        <Package className="w-3.5 h-3.5" />
-                        Descartables Pedido
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        {autoDisposablesCost > 1.50
-                          ? `Costo real: S/ ${autoDisposablesCost.toFixed(2)} (> S/ 1.50)`
-                          : `Tarifa estándar (costo real S/ ${autoDisposablesCost.toFixed(2)})`}
-                      </span>
-                    </div>
-                    <span className="font-mono font-black text-cyan-600">
-                      +S/ {autoDisposablesCharge.toFixed(2)}
-                    </span>
-                  </div>
-                )}
-
-                {(activeTable.manualDisposables || []).map(manual => (
-                  <div key={manual.ingredientId} className="pt-2 flex items-center justify-between text-xs bg-purple-50 dark:bg-purple-950/20 p-2 rounded-xl border border-purple-200 dark:border-purple-900/40">
-                    <div>
-                      <span className="font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1"><Package className="w-3.5 h-3.5" />{manual.quantity}x {manual.name}</span>
-                      <span className="text-[10px] text-slate-500">{manual.unitPrice > 0 ? ('S/ ' + manual.unitPrice.toFixed(2) + ' c/u') : 'Cortesía (S/ 0.00)'}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-black text-purple-600">S/ {(manual.quantity * manual.unitPrice).toFixed(2)}</span>
-                      <button onClick={() => removeManualDisposableFromTable(activeTable.tableId, manual.ingredientId)} className="text-rose-500 hover:text-rose-600 p-1"><Trash2 className="w-3.5 h-3.5" /></button>
-                    </div>
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-
-          <div className={'p-3 border-t space-y-2 shrink-0 ' + (isLight ? 'bg-slate-100 border-slate-300' : 'bg-slate-950/80 border-slate-800')}>
-            <div className="flex items-baseline justify-between px-1">
-              <span className={'text-sm font-black ' + (isLight ? 'text-slate-700' : 'text-slate-300')}>TOTAL MESA</span>
-              <span className={'text-2xl font-black ' + (isLight ? 'text-emerald-700' : 'text-emerald-400')}>S/ {activeTable.total.toFixed(2)}</span>
-            </div>
-
-            {posNotice && (
-              <div
-                role="alert"
-                className={`p-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
-                  isLight
-                    ? 'bg-rose-50 border-rose-300 text-rose-800'
-                    : 'bg-rose-950/50 border-rose-500/40 text-rose-300'
-                }`}
-              >
-                <span>{posNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setPosNotice(null)}
-                  className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {!isCashOpen && (
-              <div
-                className={`p-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
-                  isLight
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
-                }`}
-              >
-                <span>
-                  {canOpenCash
-                    ? 'Caja cerrada: abre turno para emitir órdenes.'
-                    : 'Caja cerrada: pide a Caja abrir turno.'}
-                </span>
-                {canOpenCash && onNavigateToCash && (
-                  <button
-                    type="button"
-                    onClick={onNavigateToCash}
-                    className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-black text-[10px] whitespace-nowrap cursor-pointer"
-                  >
-                    Abrir Caja
-                  </button>
-                )}
-              </div>
-            )}
-
-            <button
-              disabled={!canSendToKitchen}
-              onClick={handleSendToKitchen}
-              className={`w-full py-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                canSendToKitchen
-                  ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-lg shadow-cyan-600/30 cursor-pointer active:scale-95'
-                  : 'bg-slate-300 dark:bg-slate-800 text-slate-500 dark:text-slate-400 opacity-60 cursor-not-allowed shadow-none'
-              }`}
-            >
-              <Send className="w-4 h-4" />
-              <span>
-                {!isCashOpen
-                  ? 'CAJA CERRADA — ABRE TURNO'
-                  : activeTable.status === 'en_preparacion'
-                  ? unsentItemsCount > 0
-                    ? `ENVIAR ${unsentItemsCount} NUEVOS ÍTEMS A BARRA`
-                    : 'EN PREPARACIÓN EN BARRA (<3 MIN)'
-                  : activeTable.items.length === 0
-                  ? 'SIN ÍTEMS EN COMANDA'
-                  : unsentItemsCount > 0
-                  ? 'ENVIAR COMANDA A BARRA'
-                  : 'ENVIADO A BARRA'}
-              </span>
-            </button>
-
-            {/* Acciones secundarias de comanda: Táper/Bolsa y Pre-cuenta */}
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedManualIngId(disposableOptions[0]?.id || '');
-                  setManualQty(1);
-                  setManualPrice(0.00);
-                  setShowManualDisposablesModal(true);
-                }}
-                className="py-1.5 px-2.5 rounded-xl border border-purple-500/40 bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 font-bold text-[11px] flex items-center justify-center gap-1 transition-all cursor-pointer"
-              >
-                <Package className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">+ Táper / Bolsa</span>
-              </button>
-              <button
-                type="button"
-                disabled={activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0}
-                onClick={() => setTicketModalState({ order: null })}
-                className={`py-1.5 px-2.5 rounded-xl border font-bold text-[11px] flex items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-40 ${
-                  isLight
-                    ? 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
-                    : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5 shrink-0" />
-                <span>Pre-cuenta</span>
-              </button>
-            </div>
-
-            {canCheckout ? (
-              <div className="grid grid-cols-4 gap-1.5 pt-1">
-                <button
-                  type="button"
-                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
-                  onClick={() => setCheckoutModalMethod('yape_plin')}
-                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-                >
-                  <QrCode className="w-4 h-4" />
-                  <span>YAPE/PLIN</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
-                  onClick={() => setCheckoutModalMethod('efectivo')}
-                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-                >
-                  <Banknote className="w-4 h-4" />
-                  <span>EFECTIVO</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
-                  onClick={() => setCheckoutModalMethod('tarjeta')}
-                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  <span>TARJETA</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!isCashOpen || (activeTable.items.length === 0 && (activeTable.manualDisposables || []).length === 0)}
-                  onClick={() => setCheckoutModalMethod('mixto')}
-                  className="flex flex-col items-center justify-center py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-[10px] gap-1 shadow transition-all active:scale-95 cursor-pointer"
-                >
-                  <Layers className="w-4 h-4" />
-                  <span>MIXTO</span>
-                </button>
-              </div>
-            ) : (
-              <div
-                className={`p-2 rounded-xl border text-center text-[11px] font-bold ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-200 text-slate-600'
-                    : 'bg-slate-950/60 border-slate-800 text-slate-400'
-                }`}
-              >
-                Cobro habilitado solo para Caja o Admin. Emite Pre-cuenta para el cliente.
-              </div>
-            )}
-          </div>
-        </div>
+        <PosCartSummaryPanel
+          isLight={isLight}
+          mobileTab={mobileTab}
+          activeTable={activeTable}
+          ingredients={ingredients}
+          localCustomerName={localCustomerName}
+          onCustomerNameChange={handleCustomerNameChange}
+          onClearActiveTable={clearActiveTable}
+          onOpenManualDisposables={() => {
+            setSelectedManualIngId(disposableOptions[0]?.id || '');
+            setManualQty(1);
+            setManualPrice(0.0);
+            setShowManualDisposablesModal(true);
+          }}
+          onToggleDisposables={handleToggleDisposables}
+          onUpdateItemQuantity={updateItemQuantity}
+          onRemoveItemFromTable={removeItemFromTable}
+          onRemoveManualDisposable={removeManualDisposableFromTable}
+          autoDisposablesCost={autoDisposablesCost}
+          autoDisposablesCharge={autoDisposablesCharge}
+          posNotice={posNotice}
+          onDismissNotice={() => setPosNotice(null)}
+          isCashOpen={isCashOpen}
+          canOpenCash={canOpenCash}
+          onNavigateToCash={onNavigateToCash}
+          canSendToKitchen={canSendToKitchen}
+          unsentItemsCount={unsentItemsCount}
+          onSendToKitchen={handleSendToKitchen}
+          onOpenPreBill={() => setTicketModalState({ order: null })}
+          canCheckout={canCheckout}
+          onSelectCheckoutMethod={method => setCheckoutModalMethod(method)}
+        />
       </div>
     </div>
   )}
@@ -1865,381 +1549,30 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
         </div>
       )}
 
-      {activeProductForModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
-          <div className={'border rounded-3xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl animate-in fade-in zoom-in-95 flex flex-col justify-between ' + (isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-slate-900 border-slate-800 text-white')}>
-            <div>
-              {/* Header del Modal */}
-              <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono text-orange-500 uppercase font-black">
-                      {activeProductForModal.flavorSlots?.length ? '✨ Personalizar Receta / Opciones' : 'Personalizar Receta'}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">({activeProductForModal.sku})</span>
-                  </div>
-                  <h3 className="text-xl font-black mt-0.5">{activeProductForModal.name}</h3>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="text-emerald-600 dark:text-emerald-400 font-black text-sm">
-                      Precio Base: S/ {activeProductForModal.price.toFixed(2)}
-                    </span>
-                    {activeProductForModal.flavorSlots && activeProductForModal.flavorSlots.length > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-500 font-bold">
-                        {activeProductForModal.flavorSlots.length} {activeProductForModal.flavorSlots.length === 1 ? 'opción requerida' : 'opciones requeridas'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveProductForModal(null);
-                    setVariantPickingMod(null);
-                  }}
-                  className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white flex items-center justify-center font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {/* 1. SELECCIÓN DE OPCIONES Y VARIANTES DINÁMICAS (PANES, HELADOS, LECHES, ETC.) */}
-              {activeProductForModal.flavorSlots && activeProductForModal.flavorSlots.length > 0 && (
-                <div className="mb-5 space-y-4 bg-cyan-500/5 p-4 rounded-2xl border border-cyan-500/20">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black uppercase text-cyan-600 dark:text-cyan-400 flex items-center gap-1.5">
-                      <span>✨</span>
-                      <span>1. Opciones & Variantes a Elección (Obligatorio)</span>
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      {activeProductForModal.flavorSlots.length} {activeProductForModal.flavorSlots.length === 1 ? 'opción requerida' : 'opciones requeridas'}
-                    </span>
-                  </div>
-
-                  <div className="space-y-3.5">
-                    {activeProductForModal.flavorSlots.map(slot => {
-                      const selectedIngId = tempSlotSelections[slot.slotIndex];
-                      const selectedInfo = selectedIngId ? getFlavorInfo(selectedIngId, slot.quantity) : null;
-
-                      // Obtener los insumos permitidos: de allowedIngredientIds o de su categoría vinculada
-                      let allowedIds: string[] = [];
-                      if (slot.allowedIngredientIds && slot.allowedIngredientIds.length > 0) {
-                        allowedIds = slot.allowedIngredientIds;
-                      } else if (slot.category && slot.category !== 'todas') {
-                        allowedIds = ingredients.filter(i => i.category === slot.category).map(i => i.id);
-                      } else {
-                        allowedIds = ingredients.map(i => i.id);
-                      }
-
-                      return (
-                        <div key={slot.slotIndex} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs font-bold">
-                            <span className="text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                              <span className="w-4 h-4 rounded-full bg-cyan-500/20 text-cyan-500 text-[10px] flex items-center justify-center font-bold">
-                                {slot.slotIndex + 1}
-                              </span>
-                              <span>{slot.label}:</span>
-                              <span className="text-[10px] font-normal text-slate-400 font-mono">
-                                ({slot.quantity} {slot.unit})
-                              </span>
-                            </span>
-                            <span className="text-cyan-600 dark:text-cyan-400 font-black flex items-center gap-1">
-                              {selectedInfo ? `${selectedInfo.emoji} ${selectedInfo.name} ✓` : 'Toca una opción'}
-                            </span>
-                          </div>
-
-                          {/* Chips de Opciones para este Slot */}
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                            {allowedIds.map(ingId => {
-                              const info = getFlavorInfo(ingId, slot.quantity);
-                              const isSlotSelected = selectedIngId === ingId;
-
-                              return (
-                                <button
-                                  key={ingId}
-                                  type="button"
-                                  disabled={!info.isAvailable}
-                                  onClick={() => {
-                                    setTempSlotSelections(prev => ({
-                                      ...prev,
-                                      [slot.slotIndex]: ingId
-                                    }));
-                                  }}
-                                  className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
-                                    !info.isAvailable
-                                      ? 'opacity-40 cursor-not-allowed bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-800'
-                                      : isSlotSelected
-                                      ? 'bg-cyan-500 text-slate-950 font-black border-cyan-400 shadow-md ring-2 ring-cyan-400'
-                                      : isLight
-                                      ? 'bg-white hover:bg-cyan-50 border-slate-300 text-slate-800'
-                                      : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-200'
-                                  }`}
-                                >
-                                  <span className="text-base leading-none">{info.emoji}</span>
-                                  <span className="text-[11px] font-bold truncate max-w-full">{info.name}</span>
-                                  <span className={`text-[9px] font-mono ${isSlotSelected ? 'text-slate-900 font-semibold' : 'text-slate-400'}`}>
-                                    {info.isAvailable ? `Stock: ${info.stock.toFixed(info.unit === 'und' ? 0 : 1)} ${info.unit}` : 'Agotado'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* 2. OPCIÓN DE SERVIR / PRESENTACIÓN */}
-              {activeProductForModal.servingOptions && activeProductForModal.servingOptions.length > 0 && (() => {
-                const srvOpts = activeProductForModal.servingOptions;
-                const cupOpts = buildCupSizeOptions(srvOpts);
-
-                return (
-                <div className="mb-5 space-y-2">
-                  <span className="text-xs font-black uppercase text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                    <SodaIcon name="cup" size={16} />
-                    <span>Presentación / Opciones de Servido</span>
-                  </span>
-
-                  {cupOpts.length >= 2 && (
-                    <ColorFigure
-                      figureId="cupSizes"
-                      raw={true}
-                      hand={true}
-                      brandHex={brandHex}
-                      fitKey={`cups-${cupOpts.map(c => `${c.kind}-${c.shortLabel}`).join('_')}`}
-                      data={{ options: cupOpts } satisfies CupSizesData}
-                      weights={cupOpts.map(o => (o.id === tempServingSelection ? 1 : 0))}
-                      onClick={e => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-                        const pickedIdx = Math.max(0, Math.min(cupOpts.length - 1, Math.floor(ratio * cupOpts.length)));
-                        setTempServingSelection(cupOpts[pickedIdx].id);
-                      }}
-                      className="w-full h-28 cf-card-soft p-2 cursor-pointer"
-                      ariaLabel="Selector visual de tamaños o presentaciones"
-                    />
-                  )}
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {srvOpts.map(srv => {
-                      const isSelected = tempServingSelection === srv.id;
-                      const icon = getServingEmoji(srv.name, srv.visualKind);
-                      const mult = getEffectiveBomMultiplier(srv);
-
-                      return (
-                        <button
-                          key={srv.id}
-                          type="button"
-                          onClick={() => setTempServingSelection(srv.id)}
-                          className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 flex-wrap ${
-                            isSelected
-                              ? 'bg-orange-600 text-white border-orange-500 shadow-md ring-2 ring-orange-400'
-                              : isLight
-                              ? 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
-                              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
-                          }`}
-                        >
-                          <span>{icon}</span>
-                          <span>{srv.name}</span>
-                          {mult !== 1 && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/15 font-mono font-black">
-                              ×{mult}
-                            </span>
-                          )}
-                          {srv.priceDelta && srv.priceDelta > 0 ? (
-                            <span className="text-[10px] opacity-80 font-mono font-normal">
-                              (+S/ {srv.priceDelta.toFixed(2)})
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                );
-              })()}
-
-              {/* 3. MODIFICADORES & TOPPINGS ADICIONALES */}
-              {activeProductForModal.quickModifiers.length > 0 && (
-                <div className="space-y-2 mb-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black uppercase text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
-                      <span>✨</span>
-                      <span>3. Toppings & Adicionales (Opcional)</span>
-                    </span>
-                    <span className="text-[10px] text-slate-400">Toppings con costo extra</span>
-                  </div>
-
-                  {/* Sub-selector flotante si se pulsó un topping polimórfico con variantes (ej. + Bola de Helado) */}
-                  {variantPickingMod && (
-                    <div className="p-3 bg-amber-500/10 border border-amber-500/40 rounded-2xl mb-3 space-y-2 animate-in fade-in">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-amber-500 flex items-center gap-1">
-                          <span>✨</span>
-                          <span>¿Qué variedad / opción deseas para "{variantPickingMod.label}"?</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setVariantPickingMod(null)}
-                          className="text-[10px] text-slate-400 hover:text-white"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-1.5 max-h-48 overflow-y-auto no-scrollbar">
-                        {(variantPickingMod.allowedIngredientIds && variantPickingMod.allowedIngredientIds.length > 0
-                          ? variantPickingMod.allowedIngredientIds
-                          : ingredients.filter(i => i.category === 'helados').map(i => i.id)
-                        ).map(ingId => {
-                          const info = getFlavorInfo(ingId);
-                          return (
-                            <button
-                              key={ingId}
-                              type="button"
-                              disabled={!info.isAvailable}
-                              onClick={() => handleSelectModifierVariant(variantPickingMod, ingId)}
-                              className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
-                                !info.isAvailable
-                                  ? isLight
-                                    ? 'opacity-40 cursor-not-allowed bg-slate-100 border-slate-300 text-slate-400'
-                                    : 'opacity-40 cursor-not-allowed bg-slate-800 border-slate-700'
-                                  : isLight
-                                  ? 'bg-white hover:bg-amber-500 hover:text-white border-amber-300 text-slate-800'
-                                  : 'bg-slate-900 hover:bg-amber-500 hover:text-slate-950 border-amber-500/30 text-slate-200'
-                              }`}
-                            >
-                              <span className="text-base">{info.emoji}</span>
-                              <span className="text-[11px] font-bold truncate max-w-full">{info.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {activeProductForModal.quickModifiers.map(mod => {
-                      const isSelected = tempModifiers.some(m => m.id === mod.id);
-                      const selectedVariant = tempModifiers.find(m => m.id === mod.id);
-
-                      // Buscar topping maestro asociado para validar stock
-                      const masterTop = mod.toppingMasterId
-                        ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
-                        : toppingsMaster.find(t => t.name.toLowerCase() === mod.label.toLowerCase());
-
-                      const isExclude = mod.actionType === 'exclude' || masterTop?.actionType === 'exclude';
-                      const hasVariants = !isExclude && Boolean(mod.hasVariants || masterTop?.hasVariants);
-                      const targetIngId = selectedVariant?.selectedVariantIngredientId || mod.ingredientId || masterTop?.ingredientId;
-                      const linkedIng = targetIngId ? ingredients.find(i => i.id === targetIngId) : null;
-                      const isLowStock =
-                        !isExclude &&
-                        linkedIng &&
-                        (linkedIng.stock <= 0 || linkedIng.stock < (masterTop?.portionQuantity || 0.001));
-
-                      return (
-                        <button
-                          key={mod.id}
-                          type="button"
-                          onClick={() => toggleModalModifier(mod)}
-                          className={'p-3 rounded-xl border text-left flex items-center justify-between transition-all ' +
-                            (isSelected
-                              ? isExclude
-                                ? 'bg-rose-500/15 border-rose-500 text-rose-700 dark:text-rose-200 shadow-md ring-1 ring-rose-500'
-                                : 'bg-orange-500/20 border-orange-500 text-orange-600 dark:text-orange-200 shadow-md ring-1 ring-orange-500'
-                              : isLight
-                              ? 'bg-slate-50 border-slate-300 text-slate-700 hover:border-slate-400'
-                              : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:border-slate-500')}
-                        >
-                          <div className="flex-1 pr-2">
-                            <div className="text-xs font-bold flex items-center gap-1">
-                              <span>{isExclude ? `🚫 ${mod.label}` : selectedVariant?.label || mod.label}</span>
-                              {hasVariants && !selectedVariant && (
-                                <span className="text-[9px] bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-1 rounded font-mono">🍨 [Elige sabor]</span>
-                              )}
-                            </div>
-                            <div className={`text-[11px] font-mono font-semibold ${isExclude ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'}`}>
-                              {isExclude
-                                ? 'Exclusión (No descuenta stock)'
-                                : mod.priceDelta > 0
-                                ? `+S/ ${mod.priceDelta.toFixed(2)}`
-                                : 'Sin recargo'}
-                            </div>
-                            {isLowStock && (
-                              <div className="mt-1 inline-flex items-center gap-1 text-[9px] font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
-                                <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                                <span>Kárdex: {linkedIng?.stock.toFixed(2)} {linkedIng?.unit}</span>
-                              </div>
-                            )}
-                          </div>
-                          <div className={'w-5 h-5 rounded-md border flex items-center justify-center text-xs font-bold shrink-0 ' + (isSelected ? (isExclude ? 'bg-rose-500 border-rose-500 text-white' : 'bg-orange-500 border-orange-500 text-white') : 'border-slate-400')}>
-                            {isSelected ? '✓' : ''}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* 4. NOTA LIBRE PARA BARRA / COCINA */}
-              <div className="mb-3">
-                <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">
-                  📝 Nota rápida para barra / cocina (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={tempItemNote}
-                  onChange={e => setTempItemNote(e.target.value)}
-                  placeholder="Ej. Poco hielo, bien dorado, servir primero..."
-                  maxLength={90}
-                  className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold ${
-                    isLight
-                      ? 'bg-slate-50 border-slate-300 text-slate-900'
-                      : 'bg-slate-950 border-slate-700 text-white'
-                  }`}
-                />
-              </div>
-            </div>
-
-            {/* Footer del Modal con Total Calculado y Botones */}
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 mt-2">
-              <div className="flex items-center justify-between mb-3 px-1">
-                <span className="text-xs font-bold text-slate-400">Total a Pagar Ítem:</span>
-                <span className="text-xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-                  S/ {(
-                    activeProductForModal.price +
-                    tempModifiers.reduce((acc, m) => acc + m.priceDelta, 0) +
-                    (activeProductForModal.servingOptions?.find(s => s.id === tempServingSelection)?.priceDelta || 0)
-                  ).toFixed(2)}
-                </span>
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveProductForModal(null);
-                    setVariantPickingMod(null);
-                  }}
-                  className="flex-1 py-3 rounded-2xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={confirmModalAdd}
-                  className="flex-1 py-3 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs shadow-lg shadow-orange-600/30 active:scale-95 transition-all"
-                >
-                  Añadir al Ticket
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <PosProductCustomizeModal
+        product={activeProductForModal}
+        isLight={isLight}
+        brandHex={brandHex}
+        ingredients={ingredients}
+        toppingsMaster={toppingsMaster}
+        tempSlotSelections={tempSlotSelections}
+        setTempSlotSelections={setTempSlotSelections}
+        tempServingSelection={tempServingSelection}
+        setTempServingSelection={setTempServingSelection}
+        tempModifiers={tempModifiers}
+        variantPickingMod={variantPickingMod}
+        setVariantPickingMod={setVariantPickingMod}
+        tempItemNote={tempItemNote}
+        setTempItemNote={setTempItemNote}
+        getFlavorInfo={getFlavorInfo}
+        onToggleModifier={toggleModalModifier}
+        onSelectModifierVariant={handleSelectModifierVariant}
+        onClose={() => {
+          setActiveProductForModal(null);
+          setVariantPickingMod(null);
+        }}
+        onConfirmAdd={confirmModalAdd}
+      />
 
       {showManualDisposablesModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -2297,176 +1630,22 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
         </div>
       )}
 
-      {/* MODAL UNIR MESAS DEL SALÓN */}
-      {showMergeModal && (() => {
-        const physicalUnmerged = tables.filter(t => !t.tableId.startsWith('llevar') && !t.mergedParentId);
-        const primaryObj = physicalUnmerged.find(t => t.tableId === mergePrimaryId) || physicalUnmerged[0];
-        const secondaryCandidates = physicalUnmerged.filter(t => t.tableId !== primaryObj?.tableId);
-
-        const getBaseName = (tid: string) => tablesConfig.find(tc => tc.id === tid)?.numberName || tid;
-        const previewIds = primaryObj
-          ? [primaryObj.tableId, ...(primaryObj.mergedChildren || []), ...mergeSecondaryIds].filter(
-              (id, idx, arr) => arr.indexOf(id) === idx
-            )
-          : [];
-        const previewName = previewIds.map(id => getBaseName(id)).join(' + ');
-        const previewCap = previewIds.reduce((sum, tid) => {
-          const cfg = tablesConfig.find(tc => tc.id === tid);
-          return sum + (cfg?.capacity || 4);
-        }, 0);
-
-        return (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div
-              className={`border rounded-3xl p-5 max-w-md w-full shadow-2xl space-y-4 ${
-                isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-slate-900 border-slate-800 text-white'
-              }`}
-            >
-              <div className={`flex items-start justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
-                <div>
-                  <span className="text-[10px] font-mono uppercase font-bold text-orange-500 tracking-wider">
-                    Agrupación Temporal en Salón
-                  </span>
-                  <h3 className="text-base font-black flex items-center gap-2 mt-0.5">
-                    <Link2 className="w-4 h-4 text-orange-500" />
-                    <span>Unir Mesas del Salón</span>
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowMergeModal(false)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${
-                    isLight ? 'bg-slate-100 text-slate-600 hover:bg-slate-200' : 'bg-slate-800 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className={`text-[11px] font-black uppercase tracking-wider block mb-1.5 ${
-                    isLight ? 'text-slate-700' : 'text-slate-300'
-                  }`}>
-                    1. Mesa Principal (donde queda la cuenta)
-                  </label>
-                  <select
-                    value={primaryObj?.tableId || ''}
-                    onChange={e => {
-                      const nextPrimary = e.target.value;
-                      setMergePrimaryId(nextPrimary);
-                      setMergeSecondaryIds(prev => prev.filter(id => id !== nextPrimary));
-                    }}
-                    className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold border ${
-                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
-                    }`}
-                  >
-                    {physicalUnmerged.map(tbl => (
-                      <option key={tbl.tableId} value={tbl.tableId}>
-                        {tbl.tableName} ({tbl.items.length > 0 ? `${tbl.items.length} ítems · S/ ${tbl.total.toFixed(2)}` : 'Libre'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className={`text-[11px] font-black uppercase tracking-wider block mb-1.5 ${
-                    isLight ? 'text-slate-700' : 'text-slate-300'
-                  }`}>
-                    2. Selecciona las mesas a anexar
-                  </label>
-                  <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-                    {secondaryCandidates.map(tbl => {
-                      const isSelected = mergeSecondaryIds.includes(tbl.tableId);
-                      const hasItems = tbl.items.length > 0;
-                      return (
-                        <button
-                          key={tbl.tableId}
-                          type="button"
-                          onClick={() => {
-                            setMergeSecondaryIds(prev =>
-                              prev.includes(tbl.tableId)
-                                ? prev.filter(id => id !== tbl.tableId)
-                                : [...prev, tbl.tableId]
-                            );
-                          }}
-                          className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                            isSelected
-                              ? isLight
-                                ? 'bg-orange-100 border-orange-500 text-orange-950 ring-2 ring-orange-400/40'
-                                : 'bg-orange-500/20 border-orange-500 text-orange-100 ring-2 ring-orange-500/30'
-                              : isLight
-                              ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
-                              : 'bg-slate-950/70 hover:bg-slate-800 border-slate-800 text-slate-200'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-black truncate">{tbl.tableName}</span>
-                            <span className={`w-4 h-4 rounded-md border flex items-center justify-center text-[10px] font-black shrink-0 ${
-                              isSelected
-                                ? 'bg-orange-500 border-orange-600 text-white'
-                                : isLight
-                                ? 'bg-white border-slate-300'
-                                : 'bg-slate-900 border-slate-700'
-                            }`}>
-                              {isSelected ? '✓' : ''}
-                            </span>
-                          </div>
-                          <div className={`text-[10px] mt-1 font-mono ${
-                            hasItems ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400'
-                          }`}>
-                            {hasItems ? `${tbl.items.length} ítems (se consolidan)` : 'Libre'}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {mergeSecondaryIds.length > 0 && primaryObj && (
-                  <div className={`p-3 rounded-2xl border space-y-1 ${
-                    isLight ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                  }`}>
-                    <div className="text-xs font-black flex items-center justify-between gap-2">
-                      <span>Resultado: {previewName}</span>
-                      <span className="font-mono text-[11px] shrink-0">{previewCap} pers.</span>
-                    </div>
-                    <p className="text-[11px] opacity-85">
-                      Al cobrar o liberar la mesa, volverán a separarse automáticamente a su forma original.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowMergeModal(false)}
-                  className={`flex-1 py-2.5 rounded-xl font-bold text-xs ${
-                    isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                  }`}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={!primaryObj || mergeSecondaryIds.length === 0}
-                  onClick={() => {
-                    if (primaryObj && mergeSecondaryIds.length > 0) {
-                      mergeTables(primaryObj.tableId, mergeSecondaryIds);
-                      setShowMergeModal(false);
-                      setPosViewMode('order');
-                    }
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs shadow"
-                >
-                  Confirmar Unión ({mergeSecondaryIds.length + 1})
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <PosMergeTablesModal
+        isOpen={showMergeModal}
+        isLight={isLight}
+        tables={tables}
+        tablesConfig={tablesConfig}
+        mergePrimaryId={mergePrimaryId}
+        setMergePrimaryId={setMergePrimaryId}
+        mergeSecondaryIds={mergeSecondaryIds}
+        setMergeSecondaryIds={setMergeSecondaryIds}
+        onClose={() => setShowMergeModal(false)}
+        onConfirmMerge={(primaryId, secondaryIds) => {
+          mergeTables(primaryId, secondaryIds);
+          setShowMergeModal(false);
+          setPosViewMode('order');
+        }}
+      />
 
       <PosCheckoutModal
         isOpen={Boolean(checkoutModalMethod)}

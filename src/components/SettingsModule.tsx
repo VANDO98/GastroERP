@@ -1054,7 +1054,7 @@ export const SettingsModule: React.FC = () => {
                 <span>Modo Visual del ERP</span>
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Cambia entre operación nocturna, modo día o el tema editorial Papel & Tinta inspirado en Colorfigures UI.
+                Alterna entre Modo Día y el tema editorial Papel & Tinta inspirado en Colorfigures UI (Modo Noche desactivado temporalmente).
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
@@ -1063,7 +1063,8 @@ export const SettingsModule: React.FC = () => {
                     {
                       id: 'dark' as ThemeMode,
                       title: 'Modo Noche',
-                      desc: 'Alto contraste oscuro para barra nocturna',
+                      desc: 'Desactivado temporalmente en la interfaz',
+                      disabled: true,
                       icon: <Moon className="w-5 h-5 text-amber-400" />,
                       previewClass: 'bg-slate-950 text-white border-slate-700'
                     },
@@ -1071,6 +1072,7 @@ export const SettingsModule: React.FC = () => {
                       id: 'light' as ThemeMode,
                       title: 'Modo Día',
                       desc: 'Claro estándar limpio para luz intensa',
+                      disabled: false,
                       icon: <Sun className="w-5 h-5 text-amber-600" />,
                       previewClass: 'bg-slate-100 text-slate-900 border-slate-300'
                     },
@@ -1078,6 +1080,7 @@ export const SettingsModule: React.FC = () => {
                       id: 'paper' as ThemeMode,
                       title: 'Papel & Tinta',
                       desc: 'Editorial cálido con relieve didáctico',
+                      disabled: false,
                       icon: <Palette className="w-5 h-5" style={{ color: brandHex }} />,
                       previewClass: 'bg-[#f2efe7] text-[#231e16] border-[#231e16]'
                     }
@@ -1088,9 +1091,14 @@ export const SettingsModule: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setThemeMode(opt.id)}
+                      disabled={Boolean(opt.disabled)}
+                      onClick={() => {
+                        if (!opt.disabled) setThemeMode(opt.id);
+                      }}
                       className={`p-3.5 rounded-2xl border-2 text-left transition-all flex flex-col gap-2 ${
-                        selected
+                        opt.disabled
+                          ? 'opacity-45 cursor-not-allowed border-slate-300 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/40'
+                          : selected
                           ? 'ring-2 ring-amber-500 border-amber-500 shadow-md scale-[1.01]'
                           : isLight
                           ? 'border-slate-200 hover:border-slate-300 bg-slate-50/70'
@@ -1101,9 +1109,15 @@ export const SettingsModule: React.FC = () => {
                         {opt.icon}
                       </div>
                       <div>
-                        <div className="text-xs font-black flex items-center justify-between">
+                        <div className="text-xs font-black flex items-center justify-between gap-1.5">
                           <span>{opt.title}</span>
-                          {selected && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
+                          {opt.disabled ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                              Desactivado
+                            </span>
+                          ) : selected ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                          ) : null}
                         </div>
                         <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{opt.desc}</p>
                       </div>

@@ -16,7 +16,12 @@ export type SecurityAuditEventType =
   | 'ROLE_DENIED'
   | 'TABLE_CANCELLED'
   | 'BACKUP_CREATED'
-  | 'SECURITY_CONFIG_CHANGED';
+  | 'SECURITY_CONFIG_CHANGED'
+  | 'CASH_SHIFT_OPENED'
+  | 'CASH_SHIFT_CLOSED'
+  | 'ORDER_CREATED'
+  | 'WASTE_RECORDED'
+  | 'INGREDIENTS_SYNCED';
 
 export interface AuditEventInput {
   eventType: SecurityAuditEventType;

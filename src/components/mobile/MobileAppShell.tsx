@@ -27,27 +27,6 @@ declare global {
 
 export type MobileMainTab = 'pos' | 'kds';
 
-export function detectAndroidAppMode(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const path = window.location.pathname.toLowerCase();
-    if (path === '/movil' || path.startsWith('/movil/') || path === '/mobile' || path.startsWith('/mobile/')) {
-      return true;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const appParam = (params.get('app') || '').toLowerCase();
-    if (appParam === 'android' || appParam === 'movil' || appParam === 'mobile') {
-      return true;
-    }
-    if (navigator.userAgent.includes('GastroPOSAndroid')) {
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
-
 function canUseMobileTab(role: StaffRole | undefined | null, tab: MobileMainTab): boolean {
   if (!role) return true;
   if (tab === 'pos') return role === 'admin' || role === 'caja' || role === 'mozo';
@@ -171,6 +150,7 @@ export const MobileAppShell: React.FC = () => {
             type="button"
             onClick={toggleTheme}
             aria-label="Cambiar tema visual"
+            title={themeMode === 'paper' ? 'Cambiar a Modo Día' : 'Cambiar a Tema Papel & Tinta'}
             className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-all active:scale-95 ${
               themeMode === 'paper'
                 ? 'bg-[#fffdf6] border-[#231e16]/70 text-[#231e16]'

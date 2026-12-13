@@ -184,7 +184,39 @@ async function run() {
     });
     assert.equal(bootAdmin.status, 200);
     const bootJson = (await bootAdmin.json()) as any;
-    const sampleProduct = bootJson?.menuConfig?.lines?.[0]?.categories?.[0]?.products?.[0];
+    let sampleProduct = bootJson?.menuConfig?.lines?.[0]?.categories?.[0]?.products?.[0];
+    if (!sampleProduct?.id) {
+      const seedMenuRes = await fetch(`${BASE_URL}/api/menu-config`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+        body: JSON.stringify({
+          lines: [
+            {
+              id: 'line-smoke',
+              name: 'Línea Smoke',
+              categories: [
+                {
+                  id: 'cat-smoke',
+                  name: 'Categoría Smoke',
+                  products: [
+                    {
+                      id: 'prod-smoke-1',
+                      sku: 'SMK-01',
+                      name: 'Jugo Smoke Test',
+                      price: 10,
+                      isActive: true,
+                      items: []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        })
+      });
+      assert.equal(seedMenuRes.status, 200);
+      sampleProduct = { id: 'prod-smoke-1' };
+    }
     assert.ok(sampleProduct?.id, 'Debe existir al menos un producto en el menú');
 
     const mozo86 = await fetch(`${BASE_URL}/api/menu-config/products/${encodeURIComponent(sampleProduct.id)}/active`, {
@@ -472,6 +504,248 @@ async function run() {
     });
     assert.equal(dupBAfterRevoke.status, 401);
     console.log('15. Revocación individual de sesión por JTI verificada (401 inmediato).');
+
+    // 15. Casos borde de caja, órdenes mixtas, lotes negativos, merma y bitácora operativa
+    const badOpeningShift = await fetch(`${BASE_URL}/api/cash-shifts`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'shift-bad-opening',
+        openedAt: new Date().toISOString(),
+        openedBy: 'Admin Smoke',
+        openingCash: -25,
+        movements: [],
+        status: 'abierto'
+      })
+    });
+    assert.equal(badOpeningShift.status, 400);
+
+    for (const badAmount of [-10, 0]) {
+      const badMovementShift = await fetch(`${BASE_URL}/api/cash-shifts`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+        body: JSON.stringify({
+          id: 'shift-bad-mov',
+          openedAt: new Date().toISOString(),
+          openedBy: 'Admin Smoke',
+          openingCash: 100,
+          movements: [{ id: 'mov-bad', type: 'egreso', amount: badAmount, reason: 'Compra hielo', createdAt: new Date().toISOString() }],
+          status: 'abierto'
+        })
+      });
+      assert.equal(badMovementShift.status, 400);
+    }
+
+    const badClosedShift = await fetch(`${BASE_URL}/api/cash-shifts`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'shift-bad-close',
+        openedAt: new Date().toISOString(),
+        closedAt: new Date().toISOString(),
+        openedBy: 'Admin Smoke',
+        openingCash: 100,
+        countedCash: -5,
+        movements: [],
+        status: 'cerrado'
+      })
+    });
+    assert.equal(badClosedShift.status, 400);
+
+    const unbalancedMixtoOrder = await fetch(`${BASE_URL}/api/orders`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'ord-mixto-unbalanced',
+        ticketNumber: 9101,
+        createdAt: new Date().toISOString(),
+        total: 20,
+        subtotal: 16.95,
+        tax: 3.05,
+        totalFoodCost: 5,
+        paymentMethod: 'mixto',
+        paymentBreakdown: { efectivo: 10, yape_plin: 5, tarjeta: 0 },
+        orderType: 'salon',
+        items: []
+      })
+    });
+    assert.equal(unbalancedMixtoOrder.status, 400);
+
+    const negativeMixtoOrder = await fetch(`${BASE_URL}/api/orders`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'ord-mixto-negative',
+        ticketNumber: 9102,
+        createdAt: new Date().toISOString(),
+        total: 10,
+        subtotal: 8.47,
+        tax: 1.53,
+        totalFoodCost: 3,
+        paymentMethod: 'mixto',
+        paymentBreakdown: { efectivo: 15, yape_plin: -5, tarjeta: 0 },
+        orderType: 'salon',
+        items: []
+      })
+    });
+    assert.equal(negativeMixtoOrder.status, 400);
+
+    const badCostIngredient = await fetch(`${BASE_URL}/api/ingredients`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify([
+        {
+          id: 'ing-bad-cost',
+          code: 'INS-BAD1',
+          name: 'Insumo Costo Negativo',
+          itemType: 'insumo',
+          unit: 'kg',
+          stock: 1,
+          minStock: 0,
+          costPerUnit: -3,
+          batches: []
+        }
+      ])
+    });
+    assert.equal(badCostIngredient.status, 400);
+
+    const badBatchIngredient = await fetch(`${BASE_URL}/api/ingredients`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify([
+        {
+          id: 'ing-bad-batch',
+          code: 'INS-BAD2',
+          name: 'Insumo Lote Negativo',
+          itemType: 'insumo',
+          unit: 'kg',
+          stock: 1,
+          minStock: 0,
+          costPerUnit: 5,
+          batches: [{ id: 'lot-1', date: new Date().toISOString(), initialQty: 1, remainingQty: -1, unitCost: 5 }]
+        }
+      ])
+    });
+    assert.equal(badBatchIngredient.status, 400);
+
+    const badWasteRes = await fetch(`${BASE_URL}/api/wastes`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'waste-bad-qty',
+        date: new Date().toISOString(),
+        ingredientId: 'ing-smoke-1',
+        ingredientName: 'Pulpa Smoke',
+        quantity: 0,
+        unit: 'kg',
+        costLost: 0,
+        reason: 'Deterioro',
+        responsible: 'Admin Smoke'
+      })
+    });
+    assert.equal(badWasteRes.status, 400);
+
+    // Flujo operativo válido + verificación de trazabilidad en auditLogger
+    const validWasteRes = await fetch(`${BASE_URL}/api/wastes`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'waste-smoke-ok',
+        date: new Date().toISOString(),
+        ingredientId: 'ing-smoke-1',
+        ingredientName: 'Pulpa Smoke',
+        quantity: 0.5,
+        unit: 'kg',
+        costLost: 4.5,
+        reason: 'Merma de prueba',
+        responsible: 'Admin Smoke'
+      })
+    });
+    assert.equal(validWasteRes.status, 200);
+
+    const validOrderRes = await fetch(`${BASE_URL}/api/orders`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'ord-smoke-ok',
+        ticketNumber: 9200,
+        createdAt: new Date().toISOString(),
+        total: 10,
+        subtotal: 8.47,
+        tax: 1.53,
+        totalFoodCost: 3,
+        paymentMethod: 'efectivo',
+        cashReceived: 20,
+        cashChange: 10,
+        orderType: 'salon',
+        cashShiftId: 'shift-smoke-1',
+        items: []
+      })
+    });
+    assert.equal(validOrderRes.status, 200);
+
+    const closeShiftRes = await fetch(`${BASE_URL}/api/cash-shifts`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        id: 'shift-smoke-1',
+        openedAt: new Date().toISOString(),
+        closedAt: new Date().toISOString(),
+        openedBy: 'Admin Smoke',
+        openingCash: 100,
+        countedCash: 110,
+        movements: [],
+        status: 'cerrado'
+      })
+    });
+    assert.equal(closeShiftRes.status, 200);
+
+    const fullAuditRes = await fetch(`${BASE_URL}/api/security/audit-logs?limit=100`, {
+      headers: { Cookie: adminCookie2 }
+    });
+    assert.equal(fullAuditRes.status, 200);
+    const fullLogs = (await fullAuditRes.json()) as Array<{
+      event_type?: string;
+      eventType?: string;
+      actor_id?: string;
+      actorId?: string;
+    }>;
+    const eventTypes = new Set(fullLogs.map(l => l.event_type || l.eventType));
+    for (const requiredEvent of ['CASH_SHIFT_OPENED', 'ORDER_CREATED', 'WASTE_RECORDED', 'CASH_SHIFT_CLOSED']) {
+      assert.ok(eventTypes.has(requiredEvent), `Falta evento de auditoría esperado: ${requiredEvent}`);
+    }
+    const orderCreatedLog = fullLogs.find(l => (l.event_type || l.eventType) === 'ORDER_CREATED');
+    assert.equal(orderCreatedLog?.actor_id || orderCreatedLog?.actorId, 'usr-admin');
+    console.log('16. Casos borde (caja, mixto, lotes, merma) y trazabilidad operativa en auditoría verificados.');
+
+    // 16. Fuerza bruta al desbloqueo de bóveda (3 fallos -> 429 + lockedOutSeconds > 0)
+    const lockForBrute = await fetch(`${BASE_URL}/api/vault/lock`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'X-Requested-With': 'GastroERP' }
+    });
+    assert.equal(lockForBrute.status, 200);
+
+    for (let i = 0; i < 2; i++) {
+      const badVaultTry = await fetch(`${BASE_URL}/api/vault/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+        body: JSON.stringify({ secret: 'ClaveIncorrectaSmoke#999', mode: 'master' })
+      });
+      assert.equal(badVaultTry.status, 401);
+    }
+
+    const thirdVaultTry = await fetch(`${BASE_URL}/api/vault/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ secret: 'ClaveIncorrectaSmoke#999', mode: 'master' })
+    });
+    assert.equal(thirdVaultTry.status, 429);
+
+    const lockedVaultStatus = await fetch(`${BASE_URL}/api/vault/status`);
+    assert.equal(lockedVaultStatus.status, 200);
+    const lockedVaultJson = (await lockedVaultStatus.json()) as { lockedOutSeconds?: number };
+    assert.ok((lockedVaultJson.lockedOutSeconds ?? 0) > 0, 'Debe reportar lockedOutSeconds > 0 tras bloqueo de bóveda');
+    console.log('17. Bloqueo por fuerza bruta sobre bóveda verificado (401 -> 401 -> 429 y lockedOutSeconds > 0).');
 
     console.log('\nSECURITY_AUDIT_SMOKE_ALL_PASSED');
   } finally {

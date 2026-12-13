@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import type {
   Ingredient,
   MenuConfig,
@@ -33,8 +33,39 @@ import { initialSuppliers } from '../data/initialSuppliers';
 import { initialCombos } from '../data/initialCombos';
 import { initialCompanyConfig } from '../data/initialCompanyConfig';
 import { initialToppingsMaster } from '../data/initialToppingsMaster';
-import { getEffectiveBomMultiplier } from '../lib/servingHelpers';
 import { initialTablesConfig } from '../data/initialTablesConfig';
+import { computeOrderItemDeductions, deductFifoFromIngredient } from '../lib/fifoEngine';
+import {
+  AppContext,
+  BRAND_PALETTES,
+  useApp,
+  type AuthUser,
+  type BrandColorKey,
+  type CheckoutOptions,
+  type StaffRole,
+  type ThemeMode
+} from './appContextCore';
+import {
+  useCashShiftContext,
+  useCatalogContext,
+  useInventoryContext,
+  usePosContext,
+  useSecurityContext,
+  useThemeContext
+} from './domainContexts';
+
+export {
+  BRAND_PALETTES,
+  deductFifoFromIngredient,
+  useApp,
+  useCashShiftContext,
+  useCatalogContext,
+  useInventoryContext,
+  usePosContext,
+  useSecurityContext,
+  useThemeContext
+};
+export type { AuthUser, BrandColorKey, CheckoutOptions, StaffRole, ThemeMode };
 import {
   socket,
   fetchBootstrap,
@@ -72,301 +103,8 @@ import {
   saveCashShiftApi
 } from '../services/apiService';
 
-export interface CheckoutOptions {
-  paymentBreakdown?: {
-    efectivo?: number;
-    yape_plin?: number;
-    tarjeta?: number;
-  };
-  cashReceived?: number;
-  cashChange?: number;
-  discountAmount?: number;
-  discountReason?: string;
-  splitItemIds?: string[];
-}
-
-export type StaffRole = 'admin' | 'caja' | 'mozo' | 'barra';
-
-export interface AuthUser {
-  id: string;
-  name: string;
-  role: StaffRole;
-}
-
-
 // Mesas iniciales del local (vacías hasta recibir la configuración de SQLite)
 const defaultTables: TableOrder[] = [];
-
-/**
- * Función de deducción FIFO y recálculo ponderado del costo promedio del insumo
- */
-export function deductFifoFromIngredient(
-  ing: Ingredient,
-  amountToDeduct: number
-): { updatedIngredient: Ingredient; costOfDeduction: number } {
-  let remainingNeeded = amountToDeduct;
-  let costOfDeduction = 0;
-
-  // Asegurar que existan lotes
-  const currentBatches: InventoryBatch[] = ing.batches && ing.batches.length > 0
-    ? ing.batches.map(b => ({ ...b }))
-    : [
-        {
-          id: `batch-${ing.id}-legacy`,
-          date: new Date().toISOString(),
-          initialQty: Math.max(ing.stock, 0),
-          remainingQty: Math.max(ing.stock, 0),
-          unitCost: ing.costPerUnit
-        }
-      ];
-
-  const updatedBatches: InventoryBatch[] = [];
-
-  for (const batch of currentBatches) {
-    if (remainingNeeded <= 0) {
-      updatedBatches.push(batch);
-      continue;
-    }
-
-    if (batch.remainingQty <= remainingNeeded) {
-      // Consumir el lote completo
-      costOfDeduction += batch.remainingQty * batch.unitCost;
-      remainingNeeded -= batch.remainingQty;
-      updatedBatches.push({ ...batch, remainingQty: 0 });
-    } else {
-      // Consumir parte del lote
-      costOfDeduction += remainingNeeded * batch.unitCost;
-      updatedBatches.push({ ...batch, remainingQty: Number((batch.remainingQty - remainingNeeded).toFixed(3)) });
-      remainingNeeded = 0;
-    }
-  }
-
-  // Filtrar lotes agotados
-  const activeBatches = updatedBatches.filter(b => b.remainingQty > 0.0001);
-
-  // Calcular nuevo stock total
-  const newStock = Number((ing.stock - amountToDeduct).toFixed(3));
-
-  // Recalcular nuevo costo promedio ponderado de los lotes restantes
-  let newAvgCost = ing.costPerUnit;
-  if (activeBatches.length > 0) {
-    const totalBatchValue = activeBatches.reduce((acc, b) => acc + b.remainingQty * b.unitCost, 0);
-    const totalBatchQty = activeBatches.reduce((acc, b) => acc + b.remainingQty, 0);
-    if (totalBatchQty > 0) {
-      newAvgCost = Number((totalBatchValue / totalBatchQty).toFixed(2));
-    }
-  }
-
-  return {
-    updatedIngredient: {
-      ...ing,
-      stock: newStock,
-      costPerUnit: newAvgCost,
-      batches: activeBatches,
-      lastUpdated: new Date().toISOString()
-    },
-    costOfDeduction
-  };
-}
-
-export type ThemeMode = 'dark' | 'light' | 'paper';
-export type BrandColorKey = 'papaya' | 'mango' | 'menta' | 'arandano' | 'chicha';
-
-export const BRAND_PALETTES: Record<
-  BrandColorKey,
-  { name: string; hex: string; mid: string; light: string; dark: string; ink: string }
-> = {
-  papaya: { name: 'Papaya', hex: '#ef6a4c', mid: '#cf5038', light: '#fde0d7', dark: '#4a2219', ink: '#fffdf6' },
-  mango: { name: 'Mango', hex: '#f4b829', mid: '#d49c1f', light: '#fef1cc', dark: '#4e4a18', ink: '#231e16' },
-  menta: { name: 'Menta', hex: '#3aa57a', mid: '#2c8461', light: '#d7f2e6', dark: '#1f4034', ink: '#fffdf6' },
-  arandano: { name: 'Arándano', hex: '#5a79c2', mid: '#4461a3', light: '#dce5f7', dark: '#1c2948', ink: '#fffdf6' },
-  chicha: { name: 'Chicha', hex: '#8c6bb5', mid: '#705296', light: '#ebe2f5', dark: '#37234d', ink: '#fffdf6' }
-};
-
-interface AppContextType {
-  // Tema Visual
-  themeMode: ThemeMode;
-  setThemeMode: (mode: ThemeMode) => void;
-  toggleTheme: () => void;
-  brandColor: BrandColorKey;
-  setBrandColor: (color: BrandColorKey) => void;
-  brandHex: string;
-
-  // Configuración de Menú & Recetas
-  menuConfig: MenuConfig;
-  updateMenuConfig: (newConfig: MenuConfig) => void;
-  addNewProductRecipe: (product: Product, lineId: string, categoryId: string) => void;
-  updateProductRecipe: (product: Product) => void;
-  addRecipeCategory: (name: string, lineId: string) => void;
-
-  // Insumos e Inventario Maestro
-  ingredients: Ingredient[];
-  updateIngredientStock: (id: string, delta: number) => void;
-  updateIngredient: (updated: Ingredient) => void;
-  applySuggestedStockLevels: (updates: Array<{ ingredientId: string; minStock?: number; maxStock?: number | null }>) => void;
-  addIngredient: (newIng: Omit<Ingredient, 'id' | 'batches'> & { initialUnitCost?: number }) => void;
-  customIngredientCategories: string[];
-  ingredientCategories: IngredientCategory[];
-  addIngredientCategory: (cat: string | (Omit<IngredientCategory, 'id'> & { id?: string })) => Promise<void>;
-  updateIngredientCategory: (cat: IngredientCategory) => Promise<void>;
-  deleteIngredientCategory: (id: string) => Promise<void>;
-
-  // Mesas & Comandas
-  tables: TableOrder[];
-  activeTableId: string;
-  setActiveTableId: (id: string) => void;
-  updateTableItems: (
-    tableId: string,
-    items: OrderItem[],
-    enableDisposables: boolean,
-    customerName?: string,
-    manualDisposables?: ManualDisposable[]
-  ) => void;
-  sendTableToKitchen: (tableId: string) => void;
-  addManualDisposableToTable: (tableId: string, item: ManualDisposable) => void;
-  removeManualDisposableFromTable: (tableId: string, ingredientId: string) => void;
-  checkoutAndCloseTable: (
-    tableId: string,
-    paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto',
-    options?: CheckoutOptions
-  ) => Order;
-  voidTableItemsWithReason: (
-    tableId: string,
-    itemIds: string[] | 'all',
-    reason: string,
-    registerAsWaste: boolean
-  ) => void;
-  transferTable: (fromTableId: string, toTableId: string) => void;
-  toggleProductActive: (productId: string) => void;
-  cancelTable: (tableId: string) => void;
-  addTakeoutTable: () => string;
-  removeTakeoutTable: (tableId: string) => void;
-  mergeTables: (primaryTableId: string, secondaryTableIds: string[]) => void;
-  unmergeTable: (primaryTableId: string) => void;
-
-  // KDS (Pantalla de Barra & Cocina)
-  kdsOrders: TableOrder[];
-  markKdsItemsReady: (tableId: string) => void;
-  markSingleKdsItemReady: (tableId: string, itemId: string) => void;
-  recallLastKdsDispatch: () => void;
-  kdsRecallCount: number;
-
-  // Órdenes Históricas & POS
-  orders: Order[];
-  createOrder: (orderData: Omit<Order, 'id' | 'ticketNumber' | 'createdAt' | 'status'>) => Order;
-
-  // Compras Detalladas (ERP & Móvil Unificadas en la misma BD)
-  detailedInvoices: DetailedPurchaseInvoice[];
-  addDetailedInvoice: (invoice: DetailedPurchaseInvoice) => void;
-
-  // Compras Rápidas Móvil
-  purchases: PurchaseRecord[];
-  addPurchase: (purchase: Omit<PurchaseRecord, 'id' | 'costPerUnit'>) => void;
-
-  // Batches & Mermas
-  batches: BatchProduction[];
-  addBatch: (batch: Omit<BatchProduction, 'id'>) => void;
-  wastes: WasteRecord[];
-  addWaste: (waste: Omit<WasteRecord, 'id' | 'costLost'>) => void;
-
-  // Proveedores
-  suppliers: Supplier[];
-  addSupplier: (supplier: Omit<Supplier, 'id' | 'code' | 'createdAt'>) => void;
-  updateSupplier: (updated: Supplier) => void;
-
-  // Combos & Promociones
-  combos: Combo[];
-  addCombo: (combo: Omit<Combo, 'id' | 'createdAt'>) => void;
-  updateCombo: (combo: Combo) => void;
-  deleteCombo: (id: string) => void;
-  toggleComboActive: (id: string) => void;
-
-  // Configuración de Empresa (para membrete de OC)
-  companyConfig: CompanyConfig;
-  updateCompanyConfig: (config: Partial<CompanyConfig>) => void;
-
-  // Órdenes de Compra (OC)
-  purchaseOrders: PurchaseOrder[];
-  addPurchaseOrder: (po: Omit<PurchaseOrder, 'id' | 'createdAt'>) => void;
-  updatePurchaseOrderStatus: (
-    poId: string,
-    status: PurchaseOrderStatus,
-    extraUpdates?: { convertedToInvoiceId?: string; convertedInvoiceNumber?: string }
-  ) => void;
-  convertPoToInvoice: (poId: string) => void;
-
-  // Catálogo Maestro de Toppings
-  toppingsMaster: ToppingMaster[];
-  addToppingMaster: (top: Omit<ToppingMaster, 'id'>) => void;
-  updateToppingMaster: (top: ToppingMaster) => void;
-  deleteToppingMaster: (id: string) => void;
-
-  // Configuración de Mesas del Local
-  tablesConfig: TableConfig[];
-  addTableConfig: (tbl: Omit<TableConfig, 'id'>) => void;
-  updateTableConfig: (tbl: TableConfig) => void;
-  deleteTableConfig: (id: string) => void;
-
-  // Órdenes de Producción (Preparar Recetas / Subrecetas)
-  productionOrders: ProductionOrder[];
-  addProductionOrder: (op: ProductionOrder) => void;
-  updateProductionOrderStatus: (id: string, status: ProductionOrderStatus) => void;
-  deleteProductionOrder: (id: string) => void;
-
-  // KDS: Decisión Operativa de Insumo vs Pulpa de Rescate (Global o por Fruta)
-  updateItemSourceType: (
-    tableId: string,
-    itemId: string,
-    sourceType: 'fruta_fresca' | 'pulpa_rescate',
-    fruitIngredientId?: string
-  ) => void;
-
-  // Métricas
-  totalSalesToday: number;
-  ordersCountToday: number;
-  averageFoodCostToday: number;
-  disposablesCostToday: number; // Costo real de descartables descontados hoy
-  disposablesRevenueToday: number; // Cobrado en descartables hoy
-
-  // Estado de Bóveda, Seguridad y Conexión con SQLite
-  vaultChecking: boolean;
-  vaultInitialized: boolean;
-  vaultUnlocked: boolean;
-  vaultHasPlainDb: boolean;
-  vaultIsLocalClient: boolean;
-  vaultLockedOutSeconds: number;
-  setupVault: (masterPassword: string) => Promise<{
-    recoveryCode: string;
-    migratedFromPlain: boolean;
-    backupFolder: string | null;
-  }>;
-  completeVaultSetup: () => void;
-  unlockVault: (secret: string, mode: 'master' | 'recovery') => Promise<void>;
-  lockVault: () => Promise<void>;
-  resetAdminPinWithVault: (masterPassword: string, newPin: string) => Promise<void>;
-  hasDefaultDemoPins: boolean;
-  isInitialLoading: boolean;
-  syncError: string | null;
-  saveError: string | null;
-  dismissSaveError: () => void;
-  retrySync: () => void;
-  authChecking: boolean;
-  authRequirePin: boolean;
-  currentUser: AuthUser | null;
-  loginUsers: LoginStaffOption[];
-  loginWithPin: (userId: string, pin: string) => Promise<void>;
-  logout: () => void;
-  setRequireAuthConfig: (enable: boolean) => Promise<void>;
-
-  // Caja y Arqueo de Turno
-  cashShifts: CashShift[];
-  activeCashShift: CashShift | null;
-  openCashShift: (openingCash: number, openedBy?: string) => void;
-  addCashMovement: (type: 'egreso' | 'ingreso', amount: number, reason: string) => void;
-  closeCashShift: (countedCash: number, notes?: string) => CashShift | null;
-}
-
-const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Purgar de forma estricta claves de negocio en localStorage
@@ -385,7 +123,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // 0. Tema visual y color de marca frutal (únicas preferencias locales de UI permitidas)
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('erp_theme_mode');
-    return saved === 'light' || saved === 'paper' || saved === 'dark' ? saved : 'dark';
+    // Selección de modo nocturno ('dark') desactivada; si estaba guardado en localStorage migra a 'light'
+    return saved === 'paper' ? 'paper' : 'light';
   });
 
   const [brandColor, setBrandColorState] = useState<BrandColorKey>(() => {
@@ -394,8 +133,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const setThemeMode = (mode: ThemeMode) => {
-    setThemeModeState(mode);
-    localStorage.setItem('erp_theme_mode', mode);
+    const safeMode: ThemeMode = mode === 'dark' ? 'light' : mode;
+    setThemeModeState(safeMode);
+    localStorage.setItem('erp_theme_mode', safeMode);
   };
 
   const setBrandColor = (color: BrandColorKey) => {
@@ -419,7 +159,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleTheme = () => {
     setThemeModeState(prev => {
-      const next: ThemeMode = prev === 'dark' ? 'light' : prev === 'light' ? 'paper' : 'dark';
+      const next: ThemeMode = prev === 'light' ? 'paper' : 'light';
       localStorage.setItem('erp_theme_mode', next);
       return next;
     });
@@ -1272,183 +1012,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Helper unificado para resolver consumo real por unidad y costo real de un OrderItem
+  // Helper delegado al motor FIFO puro (src/lib/fifoEngine.ts)
   const resolveItemConsumptionAndCost = (
     item: OrderItem,
     enableDisposables: boolean,
     ingredientsList: Ingredient[],
     allProducts: Product[]
-  ): { entries: Array<{ ingredientId: string; totalQty: number; isDisposable: boolean }>; unitCost: number } => {
-    const modLabelsLower = (item.selectedModifiers || []).map(m => m.label.toLowerCase());
-    const hasSinAzucar =
-      item.selectedModifiers?.some(m => m.id === 'mod-sin-azucar') ||
-      modLabelsLower.some(l => l.includes('sin azucar') || l.includes('sin azúcar'));
-    const hasSinMayonesa = modLabelsLower.some(l => l.includes('sin mayonesa'));
-    const hasSinMantequilla = modLabelsLower.some(l => l.includes('sin mantequilla'));
-
-    const isUsingRescuePulp = item.selectedSourceType === 'pulpa_rescate';
-    const getEffectiveIngredientAndQty = (origId: string, origQty: number) => {
-      const fruitSelection = item.selectedFruitSources?.[origId];
-      const usePulp = fruitSelection !== undefined ? fruitSelection === 'pulpa_rescate' : isUsingRescuePulp;
-      if (!usePulp) return { targetId: origId, quantity: origQty };
-
-      if (origId === 'sub-mix-surtido-fresco' || origId.includes('surtid')) {
-        return { targetId: 'ing-pulpa-mixta', quantity: 0.150 };
-      }
-      if (origId === 'sub-porcion-mango-fresco' || origId === 'ing-mango' || origId.includes('mango')) {
-        return { targetId: 'ing-pulpa-mango', quantity: 0.180 };
-      }
-      if (origId === 'sub-porcion-fresa-limpia' || origId === 'ing-fresa' || origId.includes('fresa')) {
-        return { targetId: 'ing-pulpa-fresa', quantity: 0.150 };
-      }
-      if (origId === 'sub-porcion-papaya-limpia' || origId === 'ing-papaya' || origId.includes('papaya')) {
-        return { targetId: 'ing-pulpa-papaya', quantity: 0.150 };
-      }
-      if (origId === 'sub-porcion-pina-limpia' || origId === 'ing-pina' || origId.includes('pina') || origId.includes('piña')) {
-        return { targetId: 'ing-pulpa-pina', quantity: 0.150 };
-      }
-      return { targetId: origId, quantity: origQty };
-    };
-
-    // Exclusiones dinámicas configuradas desde ToppingsMaster / Recetas (actionType === 'exclude')
-    const excludedIngredientIds = new Set<string>();
-    (item.selectedModifiers || []).forEach(mod => {
-      const masterTop = mod.toppingMasterId
-        ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
-        : undefined;
-      if (mod.actionType === 'exclude' || masterTop?.actionType === 'exclude') {
-        const targetExcludedId = mod.ingredientId || masterTop?.ingredientId;
-        if (targetExcludedId) excludedIngredientIds.add(targetExcludedId);
-      }
+  ) =>
+    computeOrderItemDeductions({
+      item,
+      ingredientsList,
+      allProducts,
+      toppingsMaster,
+      enableDisposables
     });
-
-    const isExcludedIngredient = (ingId: string, ingName?: string) => {
-      if (excludedIngredientIds.has(ingId)) return true;
-      const lower = (ingName || '').toLowerCase();
-      if (hasSinAzucar && (ingId.includes('azucar') || lower.includes('azucar') || lower.includes('azúcar'))) {
-        return true;
-      }
-      if (hasSinMayonesa && (ingId.includes('mayonesa') || lower.includes('mayonesa'))) {
-        return true;
-      }
-      if (hasSinMantequilla && (ingId.includes('mantequilla') || lower.includes('mantequilla'))) {
-        return true;
-      }
-      return false;
-    };
-
-    const perUnitEntries: Array<{ ingredientId: string; qtyPerUnit: number; isDisposable: boolean }> = [];
-    const bomMult = getEffectiveBomMultiplier(item.selectedServing);
-
-    if (item.isCombo && item.comboItems) {
-      item.comboItems.forEach(ci => {
-        const prod = allProducts.find(p => p.id === ci.productId);
-        if (!prod) return;
-        prod.recipeBom.forEach(bom => {
-          const { targetId, quantity } = getEffectiveIngredientAndQty(bom.ingredientId, bom.quantity);
-          const ing = ingredientsList.find(i => i.id === targetId);
-          const isDisp = Boolean(bom.isDisposable || ing?.itemType === 'descartable');
-          if (isDisp && !enableDisposables) return;
-          if (isExcludedIngredient(targetId, ing?.name)) return;
-          perUnitEntries.push({ ingredientId: targetId, qtyPerUnit: quantity * ci.quantity, isDisposable: isDisp });
-        });
-      });
-    } else {
-      const prod = allProducts.find(p => p.id === item.productId);
-      const sourceBom = item.recipeBom && item.recipeBom.length > 0 ? item.recipeBom : prod?.recipeBom || [];
-      sourceBom.forEach(bom => {
-        const { targetId, quantity } = getEffectiveIngredientAndQty(bom.ingredientId, bom.quantity);
-        const ing = ingredientsList.find(i => i.id === targetId);
-        const isDisp = Boolean(bom.isDisposable || ing?.itemType === 'descartable');
-        if (isDisp && !enableDisposables) return;
-        if (isExcludedIngredient(targetId, ing?.name)) return;
-        perUnitEntries.push({
-          ingredientId: targetId,
-          qtyPerUnit: isDisp ? quantity : quantity * bomMult,
-          isDisposable: isDisp
-        });
-      });
-    }
-
-    // Slots dinámicos (ej. bolas de helado, panes, proteínas) escalados por presentación
-    if (item.selectedSlots && item.selectedSlots.length > 0) {
-      item.selectedSlots.forEach(slot => {
-        if (slot.ingredientId && slot.quantity > 0) {
-          perUnitEntries.push({
-            ingredientId: slot.ingredientId,
-            qtyPerUnit: slot.quantity * bomMult,
-            isDisposable: false
-          });
-        }
-      });
-    }
-
-    // Presentación / descartables de servido seleccionados explícitamente
-    if (item.selectedServing) {
-      if (item.selectedServing.disposables && item.selectedServing.disposables.length > 0) {
-        item.selectedServing.disposables.forEach(d => {
-          if (d.ingredientId && d.quantity > 0) {
-            perUnitEntries.push({ ingredientId: d.ingredientId, qtyPerUnit: d.quantity, isDisposable: true });
-          }
-        });
-      } else if (item.selectedServing.ingredientId) {
-        perUnitEntries.push({ ingredientId: item.selectedServing.ingredientId, qtyPerUnit: 1, isDisposable: true });
-      }
-    }
-
-    // Modificadores y toppings adicionales (excluyendo actionType === 'exclude')
-    (item.selectedModifiers || []).forEach(mod => {
-      const masterTop = mod.toppingMasterId
-        ? toppingsMaster.find(t => t.id === mod.toppingMasterId)
-        : undefined;
-      if (mod.actionType === 'exclude' || masterTop?.actionType === 'exclude') {
-        return;
-      }
-
-      const effectiveIngredientId = mod.selectedVariantIngredientId || mod.ingredientId;
-      if (effectiveIngredientId && mod.quantity && mod.quantity > 0) {
-        perUnitEntries.push({ ingredientId: effectiveIngredientId, qtyPerUnit: mod.quantity, isDisposable: false });
-        return;
-      }
-      if (masterTop) {
-        const targetIngId = mod.selectedVariantIngredientId || masterTop.ingredientId;
-        if (masterTop.portionQuantity > 0) {
-          perUnitEntries.push({ ingredientId: targetIngId, qtyPerUnit: masterTop.portionQuantity, isDisposable: false });
-        }
-        return;
-      }
-      const prod = allProducts.find(p => p.id === item.productId);
-      const foundMod = prod?.quickModifiers.find(m => m.id === mod.id);
-      if (foundMod?.actionType === 'exclude') return;
-      const fallbackIngId = mod.selectedVariantIngredientId || foundMod?.ingredientId;
-      if (fallbackIngId && foundMod?.quantity) {
-        perUnitEntries.push({ ingredientId: fallbackIngId, qtyPerUnit: foundMod.quantity, isDisposable: false });
-      } else if (foundMod?.inventoryImpact) {
-        foundMod.inventoryImpact.forEach(impact => {
-          perUnitEntries.push({ ingredientId: impact.ingredientId, qtyPerUnit: impact.qtyDelta, isDisposable: false });
-        });
-      }
-    });
-
-    let unitCost = perUnitEntries.reduce((acc, entry) => {
-      const ing = ingredientsList.find(i => i.id === entry.ingredientId);
-      return acc + (ing ? ing.costPerUnit * entry.qtyPerUnit : 0);
-    }, 0);
-
-    if (perUnitEntries.length === 0) {
-      const prod = allProducts.find(p => p.id === item.productId);
-      if (prod?.targetCost) unitCost = prod.targetCost;
-    }
-
-    return {
-      entries: perUnitEntries.map(e => ({
-        ingredientId: e.ingredientId,
-        totalQty: e.qtyPerUnit * item.quantity,
-        isDisposable: e.isDisposable
-      })),
-      unitCost: Number(unitCost.toFixed(2))
-    };
-  };
 
   // Descontar inventario por receta BOM + slots + modificadores + descartables usando FIFO
   const deductInventoryWithFifo = (
@@ -2955,12 +2532,4 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       {children}
     </AppContext.Provider>
   );
-};
-
-export const useApp = () => {
-  const context = useContext(AppContext);
-  if (!context) {
-    throw new Error('useApp debe ser usado dentro de un AppProvider');
-  }
-  return context;
 };

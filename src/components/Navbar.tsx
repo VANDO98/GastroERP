@@ -436,7 +436,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
                 ? 'Cambiar a Modo Día'
                 : themeMode === 'light'
                 ? 'Cambiar a Tema Papel & Tinta (Didáctico)'
-                : 'Cambiar a Modo Noche'
+                : 'Cambiar a Modo Día'
             }
             className={`p-2 rounded-xl border flex items-center gap-1.5 text-xs font-bold transition-all ${
               themeMode === 'paper'

@@ -1,13 +1,17 @@
 import type {
+  BomItem,
   Combo,
   DetailedPurchaseInvoice,
+  FlavorSlotConfig,
   Ingredient,
   IngredientCategory,
   MenuConfig,
   MeasurementUnit,
+  Product,
   PurchaseRecord,
   Supplier
 } from '../types';
+import type { FoodCostCupData, FoodCostLayer } from './colorfigures/figures';
 
 export interface EffectiveParamResult {
   value: number | null;
@@ -238,5 +242,168 @@ export function computeIngredientQuickStats(params: {
     minObservedUnitCost,
     maxObservedUnitCost,
     lastSupplierName: configuredSupplier || lastSupplierName
+  };
+}
+
+/**
+ * Determina si un producto corresponde a una subreceta base o intermedia (no vendible directo en carta).
+ */
+export function isSubrecipeProduct(
+  p?: Pick<Product, 'recipeType' | 'sku' | 'category'> | null
+): boolean {
+  if (!p) return false;
+  return Boolean(
+    p.recipeType === 'base' ||
+      p.recipeType === 'intermedia' ||
+      p.sku.startsWith('SUB-') ||
+      p.category === 'cat-subrecetas-base'
+  );
+}
+
+/**
+ * Calcula el costo total de una lista de insumos BOM usando el costo unitario vigente.
+ */
+export function calculateBomItemsCost(bomItems: BomItem[], ingredients: Ingredient[]): number {
+  return bomItems.reduce((acc, bom) => {
+    const ing = ingredients.find(i => i.id === bom.ingredientId);
+    return acc + (ing ? ing.costPerUnit * bom.quantity : 0);
+  }, 0);
+}
+
+/**
+ * Calcula el costo proyectado promedio de una ranura de insumo variable.
+ */
+export function calculateFlavorSlotProjectedCost(
+  slot: FlavorSlotConfig,
+  ingredients: Ingredient[]
+): number {
+  let allowed: Ingredient[] = [];
+  if (slot.allowedIngredientIds && slot.allowedIngredientIds.length > 0) {
+    allowed = ingredients.filter(i => slot.allowedIngredientIds!.includes(i.id));
+  } else if (slot.category && slot.category !== 'todas') {
+    allowed = ingredients.filter(i => i.category === slot.category);
+  } else {
+    allowed = ingredients.filter(i => i.category === 'helados');
+  }
+  const avg =
+    allowed.length > 0
+      ? allowed.reduce((sum, ing) => sum + ing.costPerUnit, 0) / allowed.length
+      : slot.unit === 'und'
+      ? 0.5
+      : 11.0;
+  return Number((avg * slot.quantity).toFixed(2));
+}
+
+/**
+ * Calcula el costo total proyectado de todas las ranuras de sabor variables de una receta.
+ */
+export function calculateFlavorSlotsTotalCost(
+  slots: FlavorSlotConfig[] | undefined,
+  ingredients: Ingredient[]
+): number {
+  return (slots || []).reduce((acc, slot) => acc + calculateFlavorSlotProjectedCost(slot, ingredients), 0);
+}
+
+/**
+ * Genera el siguiente SKU correlativo según tipo de receta y línea de menú.
+ */
+export function generateNextRecipeSku(
+  type: 'final' | 'intermedia' | 'base',
+  lineId: string,
+  menuConfig: MenuConfig,
+  allProducts: Array<Pick<Product, 'sku'>>
+): string {
+  if (type === 'base' || type === 'intermedia') {
+    const subList = allProducts.filter(p => p.sku.startsWith('SUB-'));
+    const maxNum = subList.reduce((max, p) => {
+      const num = parseInt(p.sku.replace('SUB-', ''), 10);
+      return !isNaN(num) && num > max ? num : max;
+    }, 0);
+    return `SUB-${String(maxNum + 1).padStart(3, '0')}`;
+  }
+  const lineObj = menuConfig.lines.find(l => l.id === lineId);
+  const lineCode =
+    (lineObj?.name || lineId || 'REC').substring(0, 3).toUpperCase().replace(/[^A-Z]/g, '') || 'REC';
+  const prefix = lineCode.length >= 2 ? lineCode : 'REC';
+  const list = allProducts.filter(p => p.sku.startsWith(prefix + '-'));
+  const maxNum = list.reduce((max, p) => {
+    const num = parseInt(p.sku.replace(prefix + '-', ''), 10);
+    return !isNaN(num) && num > max ? num : max;
+  }, 0);
+  return `${prefix}-${String(maxNum + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Construye los datos de capas para el gráfico didáctico Colorfigures de Food Cost.
+ */
+export function buildFoodCostCupData(params: {
+  product?: Product | null;
+  edibleBomItems: BomItem[];
+  slotsCost: number;
+  disposablesCost: number;
+  edibleCost: number;
+  currentFoodCostPercent: number;
+  ingredients: Ingredient[];
+  showCupXray: boolean;
+  showCupLabels: boolean;
+}): FoodCostCupData {
+  const {
+    product,
+    edibleBomItems,
+    slotsCost,
+    disposablesCost,
+    edibleCost,
+    currentFoodCostPercent,
+    ingredients,
+    showCupXray,
+    showCupLabels
+  } = params;
+
+  const isSub = isSubrecipeProduct(product);
+  const LAYER_COLORS = ['#ef6a4c', '#f4b829', '#3aa57a', '#5a79c2', '#8c6bb5'];
+  const rawEntries: Array<{ label: string; cost: number }> = [];
+
+  edibleBomItems.forEach(b => {
+    const ing = ingredients.find(i => i.id === b.ingredientId);
+    const cost = ing ? ing.costPerUnit * b.quantity : 0;
+    if (cost > 0.001) {
+      const shortName = (ing?.name || b.ingredientId).split(' ').slice(0, 2).join(' ');
+      rawEntries.push({ label: shortName, cost });
+    }
+  });
+
+  if (slotsCost > 0.001) {
+    rawEntries.push({ label: 'Variantes', cost: slotsCost });
+  }
+  if (!isSub && disposablesCost > 0.001) {
+    rawEntries.push({ label: 'Descartables', cost: disposablesCost });
+  }
+
+  rawEntries.sort((a, b) => b.cost - a.cost);
+  const top = rawEntries.slice(0, 4);
+  const restCost = rawEntries.slice(4).reduce((acc, x) => acc + x.cost, 0);
+  if (restCost > 0.001) {
+    top.push({ label: 'Otros insumos', cost: restCost });
+  }
+
+  const refPrice = isSub ? Math.max(edibleCost, 0.01) : Math.max(product?.price || 0, 0.01);
+  const layers: FoodCostLayer[] = top.map((item, idx) => ({
+    label: item.label,
+    cost: Number(item.cost.toFixed(2)),
+    pct: Number(((item.cost / refPrice) * 100).toFixed(1)),
+    color: LAYER_COLORS[idx % LAYER_COLORS.length]
+  }));
+
+  const marginPct = isSub ? 0 : Math.max(0, Number((100 - currentFoodCostPercent).toFixed(1)));
+
+  return {
+    layers,
+    marginPct,
+    foodCostPct: currentFoodCostPercent,
+    price: product?.price || 0,
+    totalCost: edibleCost,
+    xray: showCupXray,
+    showLabels: showCupLabels,
+    isSubrecipe: isSub
   };
 }

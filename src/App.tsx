@@ -4,8 +4,12 @@ import { Navbar, canAccessTab } from './components/Navbar';
 import type { NavTabType } from './components/Navbar';
 import { PinLockScreen } from './components/PinLockScreen';
 import { VaultUnlockScreen } from './components/VaultUnlockScreen';
-import { detectAndroidAppMode, MobileAppShell } from './components/mobile/MobileAppShell';
+import { detectAndroidAppMode } from './lib/deviceMode';
 import { ShoppingCart, Clock, Layers, Receipt, Database, RefreshCw, AlertTriangle, X } from 'lucide-react';
+
+const MobileAppShell = lazy(() =>
+  import('./components/mobile/MobileAppShell').then(m => ({ default: m.MobileAppShell }))
+);
 
 const PosModule = lazy(() => import('./components/PosModule').then(m => ({ default: m.PosModule })));
 const KdsModule = lazy(() => import('./components/KdsModule').then(m => ({ default: m.KdsModule })));
@@ -154,7 +158,11 @@ function AppContent() {
   );
 
   if (isAndroidAppMode) {
-    return <MobileAppShell />;
+    return (
+      <Suspense fallback={<div className="h-screen w-screen flex flex-col bg-slate-100">{lazyFallback}</div>}>
+        <MobileAppShell />
+      </Suspense>
+    );
   }
 
   return (
