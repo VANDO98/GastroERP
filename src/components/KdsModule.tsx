@@ -13,6 +13,7 @@ import type { MeasurementUnit, OrderItem } from '../types';
 import { ColorFigure } from './ui/ColorFigure';
 import { SodaIcon } from './ui/SodaIcons';
 import type { BlenderTimerData } from '../lib/colorfigures/figures';
+import { getEffectiveBomMultiplier, getServingEmoji } from '../lib/servingHelpers';
 
 const playKdsChime = () => {
   try {
@@ -685,16 +686,24 @@ export const KdsModule: React.FC = () => {
                               </div>
                             )}
 
-                            {item.selectedServing && (
+                            {item.selectedServing && (() => {
+                              const sMult = getEffectiveBomMultiplier(item.selectedServing);
+                              return (
                               <div className="pl-6 mt-0.5">
                                 <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded border inline-flex items-center gap-1 ${
                                   isLight ? 'bg-slate-100 text-slate-700 border-slate-300' : 'bg-slate-800 text-slate-300 border-slate-700'
                                 }`}>
-                                  <span>📦</span>
+                                  <span>{getServingEmoji(item.selectedServing.name, item.selectedServing.visualKind)}</span>
                                   <span>Servir en: {item.selectedServing.name}</span>
+                                  {sMult !== 1 && (
+                                    <span className="px-1 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-mono font-black">
+                                      ×{sMult}
+                                    </span>
+                                  )}
                                 </span>
                               </div>
-                            )}
+                              );
+                            })()}
 
                             {item.selectedModifiers.length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-1 pl-6">
@@ -809,13 +818,17 @@ export const KdsModule: React.FC = () => {
                                     emoji: resolved.isRescuePulp ? '❄️' : getBarEmoji(resolved.id, fullName, ing?.icon),
                                     name: resolved.isRescuePulp ? `Pulpa ${shortBarName(fullName)}` : shortBarName(fullName),
                                     fullName,
-                                    measure: formatBarMeasure(resolved.qty, resolved.unit),
+                                    measure: formatBarMeasure(
+                                      resolved.qty * (item.isCombo ? 1 : getEffectiveBomMultiplier(item.selectedServing)),
+                                      resolved.unit
+                                    ),
                                     excluded: isExcluded,
                                     isPulp: resolved.isRescuePulp
                                   });
                                 });
 
                                 if (includeItemExtras) {
+                                  const slotMult = getEffectiveBomMultiplier(item.selectedServing);
                                   (item.selectedSlots || []).forEach((slot, sIdx) => {
                                     const ing = ingredients.find(i => i.id === slot.ingredientId);
                                     edibleChips.push({
@@ -823,7 +836,7 @@ export const KdsModule: React.FC = () => {
                                       emoji: getBarEmoji(slot.ingredientId, slot.ingredientName, ing?.icon),
                                       name: shortBarName(slot.ingredientName),
                                       fullName: `${slot.slotLabel}: ${slot.ingredientName}`,
-                                      measure: formatBarMeasure(slot.quantity, slot.unit),
+                                      measure: formatBarMeasure(slot.quantity * slotMult, slot.unit),
                                       isExtra: true
                                     });
                                   });

@@ -45,3 +45,11 @@ desktop.ini
 *.njsproj
 *.sln
 *.sw?
+
+# App Android y compilación Gradle
+dist-apk/
+public/*.apk
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties

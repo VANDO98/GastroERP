@@ -109,12 +109,16 @@ export interface ServingDisposableItem {
   quantity: number; // Cantidad a descontar por cada porción del plato/bebida (ej. 1 und)
 }
 
+export type ServingVisualKind = 'auto' | 'vaso' | 'jarra' | 'plato' | 'llevar';
+
 export interface ServingOptionConfig {
   id: string;
   name: string; // ej. "Para Llevar (Vaso + Tapa + Sorbete)"
   ingredientId?: string; // Compatibilidad retroactiva para 1 solo insumo
   disposables?: ServingDisposableItem[]; // Múltiples descartables asociados a la presentación
   priceDelta?: number;
+  bomMultiplier?: number; // Factor multiplicador sobre insumos comestibles y slots (default 1)
+  visualKind?: ServingVisualKind; // Tipo de dibujo en POS ('auto' infiere por nombre)
 }
 
 export interface ProductUiConfig {
@@ -203,6 +207,8 @@ export interface SelectedServing {
   ingredientId?: string;
   disposables?: ServingDisposableItem[];
   priceDelta?: number;
+  bomMultiplier?: number;
+  visualKind?: ServingVisualKind;
 }
 
 export interface OrderItem {

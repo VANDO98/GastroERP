@@ -4,6 +4,7 @@ import { Navbar, canAccessTab } from './components/Navbar';
 import type { NavTabType } from './components/Navbar';
 import { PinLockScreen } from './components/PinLockScreen';
 import { VaultUnlockScreen } from './components/VaultUnlockScreen';
+import { detectAndroidAppMode, MobileAppShell } from './components/mobile/MobileAppShell';
 import { ShoppingCart, Clock, Layers, Receipt, Database, RefreshCw, AlertTriangle, X } from 'lucide-react';
 
 const PosModule = lazy(() => import('./components/PosModule').then(m => ({ default: m.PosModule })));
@@ -61,6 +62,15 @@ function AppContent() {
     companyConfig
   } = useApp();
   const isLight = themeMode !== 'dark';
+  const isAndroidAppMode = detectAndroidAppMode();
+
+  useEffect(() => {
+    if (isAndroidAppMode) {
+      document.documentElement.classList.add('android-app');
+    } else {
+      document.documentElement.classList.remove('android-app');
+    }
+  }, [isAndroidAppMode]);
 
   useEffect(() => {
     if (currentUser && !canAccessTab(currentUser.role, activeTab)) {
@@ -143,6 +153,10 @@ function AppContent() {
     </div>
   );
 
+  if (isAndroidAppMode) {
+    return <MobileAppShell />;
+  }
+
   return (
     <div className={`h-screen max-h-screen flex flex-col font-sans select-none antialiased transition-colors overflow-hidden ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Barra superior de navegación y métricas */}
@@ -208,7 +222,7 @@ function AppContent() {
       </main>
 
       {/* Barra de navegación inferior fija para móviles (filtrada por rol) */}
-      <nav className={`sm:hidden fixed bottom-0 left-0 right-0 h-14 border-t flex items-center justify-around z-30 px-2 ${
+      <nav className={`sm:hidden flex h-14 fixed bottom-0 left-0 right-0 border-t items-center justify-around z-30 px-2 ${
         isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-slate-900 border-slate-800 text-slate-300'
       }`}>
         {canAccessTab(currentUser?.role, 'pos') && (

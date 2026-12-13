@@ -1,5 +1,7 @@
 import express from 'express';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -72,7 +74,7 @@ app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: http: https:; object-src 'none'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss: http: https:; object-src 'none'; frame-ancestors 'none'"
   );
   if (isSecureRequest(req)) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -401,6 +403,29 @@ app.use('/api', (req, res, next) => {
 
 // Montar rutas operativas de la API REST
 app.use('/api', createApiRouter(io));
+
+// Servir frontend compilado (dist/) cuando existe, con fallback SPA para /movil y otras rutas GET
+const clientDistDir = path.resolve(process.cwd(), 'dist');
+const clientIndexHtml = path.join(clientDistDir, 'index.html');
+if (fs.existsSync(clientIndexHtml)) {
+  app.use(
+    express.static(clientDistDir, {
+      setHeaders: (res, filePath) => {
+        if (filePath.toLowerCase().endsWith('.apk')) {
+          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+          res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+        }
+      }
+    })
+  );
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+      return next();
+    }
+    return res.sendFile(clientIndexHtml);
+  });
+}
 
 // Manejador de eventos WebSocket con validación de bóveda, rol y payload
 io.on('connection', (socket) => {

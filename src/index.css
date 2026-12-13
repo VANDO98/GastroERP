@@ -30,6 +30,27 @@
   }
 }
 
+html.android-app {
+  font-size: 16px;
+}
+
+/* Utilidades móviles para tiras horizontales y bottom sheets Android */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
+}
+
 /* =========================================================
    Tema Editorial "Papel & Tinta" (Colorfigures UI)
    ========================================================= */

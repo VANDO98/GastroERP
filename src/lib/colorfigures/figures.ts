@@ -618,6 +618,7 @@ export interface CupSizeOption {
   id: string;
   shortLabel: string;
   scale: number;
+  kind?: 'vaso' | 'jarra' | 'plato' | 'llevar';
 }
 
 export interface CupSizesData {
@@ -626,28 +627,28 @@ export interface CupSizesData {
 
 export const cupSizesFigure: FigureDef<CupSizesData> = {
   id: 'cupSizes',
-  name: 'Tamaños de vaso',
+  name: 'Tamaños y presentaciones',
   palette: 'tomato',
-  size: [130, 60, 52],
+  size: [148, 64, 54],
   defaultData: {
     options: [
-      { id: 'sm', shortLabel: 'S', scale: 0.78 },
-      { id: 'md', shortLabel: 'M', scale: 1.0 },
-      { id: 'lg', shortLabel: 'L', scale: 1.24 }
+      { id: 'sm', shortLabel: 'S', scale: 0.78, kind: 'vaso' },
+      { id: 'md', shortLabel: 'M', scale: 1.0, kind: 'vaso' },
+      { id: 'lg', shortLabel: 'L', scale: 1.24, kind: 'jarra' }
     ]
   },
   scene({ m, weights, data }) {
     const opts = data.options.length > 0 ? data.options : cupSizesFigure.defaultData.options;
     const n = opts.length;
     const KRAFT: Palette = { l: '#e6c690', m: '#cfa970', d: '#9c7a48' };
-    const span = n === 2 ? 56 : n === 3 ? 78 : 96;
+    const span = n <= 1 ? 0 : n === 2 ? 56 : n === 3 ? 78 : n === 4 ? 106 : 124;
 
     const coords = opts.map((_, i) => {
-      const d = n === 1 ? 0 : lerp(-span / 2, span / 2, i / (n - 1));
+      const d = n <= 1 ? 0 : lerp(-span / 2, span / 2, i / (n - 1));
       return atRow(d);
     });
 
-    const paperCup = (
+    const drawCup = (
       x: number,
       y: number,
       k: number,
@@ -687,7 +688,7 @@ export const cupSizesFigure: FigureDef<CupSizesData> = {
         y + E * r(10.4) - u * E,
         r(16) + v
       ];
-      out += uiText(fm, 0, -r(3.2), mark, r(8.5), markCol, 800);
+      out += uiText(fm, 0, -r(3.2), mark, r(8.2), markCol, 800);
       out += turned(
         x,
         y,
@@ -709,36 +710,202 @@ export const cupSizesFigure: FigureDef<CupSizesData> = {
       return out;
     };
 
+    const drawPitcher = (
+      x: number,
+      y: number,
+      k: number,
+      t: number,
+      mark: string
+    ) => {
+      const r = (v: number) => v * k;
+      const N = 36;
+      const liquidPal = mixPal(KRAFT, m, 0.35 + 0.65 * t);
+      const labelCol = t > 0.5 ? onColor(liquidPal.l) : '#6a4f27';
+
+      let out = turned(
+        x,
+        y,
+        [
+          [r(10.2), 0],
+          [r(12.6), r(10)],
+          [r(12.2), r(20)],
+          [r(9.6), r(28)],
+          [r(11.2), r(33)]
+        ],
+        CLEAR,
+        upright,
+        1.7,
+        N
+      );
+      out += turned(
+        x,
+        y,
+        [
+          [r(9.3), r(1.5)],
+          [r(11.5), r(10)],
+          [r(11.1), r(19)],
+          [r(9.4), r(23)]
+        ],
+        liquidPal,
+        upright,
+        1.2,
+        N
+      );
+      out += shape(ring(x, y, r(9.1), r(23.02), 28), mix(liquidPal.l, '#fffdf6', 0.25), 0.7);
+      out += ink(pd(ring(x, y, r(11.2), r(33), 32)), 1.5);
+
+      // Asa lateral de la jarra
+      const hx = x - E * r(11.4);
+      const hy = y + E * r(11.4);
+      out += uiWire(
+        [
+          [hx, hy, r(26)],
+          [hx - E * r(4.6), hy + E * r(4.6), r(25)],
+          [hx - E * r(5.0), hy + E * r(5.0), r(12)],
+          [x - E * r(11.8), y + E * r(11.8), r(11)]
+        ],
+        1.5,
+        CERAMIC
+      );
+
+      const fm = (u: number, v: number): Vec3 => [
+        x + E * r(11.8) + u * E,
+        y + E * r(11.8) - u * E,
+        r(13) + v
+      ];
+      out += uiText(fm, 0, -r(3.0), mark, r(7.8), labelCol, 800);
+      return out;
+    };
+
+    const drawPlate = (
+      x: number,
+      y: number,
+      k: number,
+      t: number,
+      mark: string
+    ) => {
+      const r = (v: number) => v * k;
+      const N = 36;
+      const innerColor = mix('#fffdf6', m.l, 0.25 + 0.55 * t);
+      let out = turned(
+        x,
+        y,
+        [
+          [r(9.2), 0],
+          [r(15.2), r(3.4)],
+          [r(16.0), r(5.4)]
+        ],
+        CERAMIC,
+        upright,
+        1.7,
+        N
+      );
+      out += shape(ring(x, y, r(11.4), r(5.44), 30), innerColor, 0.9);
+      const pm = (u: number, v: number): Vec3 => [x + u * E - v * E, y - u * E - v * E, r(5.5)];
+      out += uiText(pm, 0, -r(2.4), mark, r(8.0), t > 0.5 ? onColor(innerColor) : INK, 800);
+      return out;
+    };
+
+    const drawTakeoutBag = (
+      x: number,
+      y: number,
+      k: number,
+      t: number,
+      mark: string
+    ) => {
+      const r = (v: number) => v * k;
+      const bagPal = mixPal(KRAFT, m, 0.55 * t);
+      const labelCol = t > 0.5 ? onColor(bagPal.l) : '#5b3f19';
+      let out = slab(
+        x - r(6.8),
+        y - r(9.0),
+        x + r(6.8),
+        y + r(9.0),
+        0,
+        r(26),
+        r(1.8),
+        bagPal,
+        tone,
+        1.7
+      );
+      out += uiWire(
+        [
+          [x - r(2.4), y - r(3.6), r(26)],
+          [x - r(2.4), y - r(3.6), r(32.5)],
+          [x - r(2.4), y + r(3.6), r(32.5)],
+          [x - r(2.4), y + r(3.6), r(26)]
+        ],
+        1.2,
+        bagPal
+      );
+      out += uiWire(
+        [
+          [x + r(2.4), y - r(3.6), r(26)],
+          [x + r(2.4), y - r(3.6), r(32.5)],
+          [x + r(2.4), y + r(3.6), r(32.5)],
+          [x + r(2.4), y + r(3.6), r(26)]
+        ],
+        1.2,
+        bagPal
+      );
+      const bm = (u: number, v: number): Vec3 => [
+        x + r(6.85),
+        y - u,
+        r(13.5) + v
+      ];
+      out += uiText(bm, 0, -r(3.0), mark, r(7.6), labelCol, 800);
+      return out;
+    };
+
     let s = '';
-    // Posavasos iluminados
+    // Posavasos iluminados bajo la opción activa
     opts.forEach((opt, i) => {
       const [x, y] = coords[i];
       const t = weights[i] ?? 0;
       if (t > 0.02) {
+        const ringR = (opt.kind === 'plato' ? 17.5 : 15) * opt.scale;
         s += shape(
-          ring(x, y, 15 * opt.scale, 0.02, 36),
+          ring(x, y, ringR, 0.02, 36),
           mix('#fffdf6', m.l, 0.42 * t),
           0.9 * t
         );
       }
     });
-    // Sombras
+
+    // Sombras proyectadas
     opts.forEach((opt, i) => {
       const [x, y] = coords[i];
-      s += castShadow(turnedPts(x, y, [[8.4 * opt.scale, 0], [9.8 * opt.scale, 13 * opt.scale]], 14), 0);
+      const k = opt.scale;
+      if (opt.kind === 'llevar') {
+        s += castShadow(slabPts(x - 6.8 * k, y - 9 * k, x + 6.8 * k, y + 9 * k, 0, 26 * k, 2), 0);
+      } else if (opt.kind === 'plato') {
+        s += castShadow(turnedPts(x, y, [[10 * k, 0], [16 * k, 5.4 * k]], 14), 0);
+      } else {
+        s += castShadow(turnedPts(x, y, [[8.8 * k, 0], [10.4 * k, 13 * k]], 14), 0);
+      }
     });
-    // Vasos
+
+    // Renderizar cada opción con su geometría correspondiente
     opts.forEach((opt, i) => {
       const [x, y] = coords[i];
       const t = weights[i] ?? 0;
-      s += paperCup(
-        x,
-        y,
-        opt.scale,
-        mixPal(KRAFT, m, t),
-        opt.shortLabel,
-        t > 0.5 ? onColor(m.l) : '#6a4f27'
-      );
+      const kind = opt.kind || 'vaso';
+      if (kind === 'jarra') {
+        s += drawPitcher(x, y, opt.scale, t, opt.shortLabel);
+      } else if (kind === 'plato') {
+        s += drawPlate(x, y, opt.scale, t, opt.shortLabel);
+      } else if (kind === 'llevar') {
+        s += drawTakeoutBag(x, y, opt.scale, t, opt.shortLabel);
+      } else {
+        s += drawCup(
+          x,
+          y,
+          opt.scale,
+          mixPal(KRAFT, m, t),
+          opt.shortLabel,
+          t > 0.5 ? onColor(m.l) : '#6a4f27'
+        );
+      }
     });
     return s;
   }

@@ -9,6 +9,7 @@ import type { Product, QuickModifier, OrderItem, OrderItemModifier, Combo, BomIt
 import { ColorFigure } from './ui/ColorFigure';
 import { SodaIcon } from './ui/SodaIcons';
 import type { CupSizesData, SodaTableData } from '../lib/colorfigures/figures';
+import { buildCupSizeOptions, getEffectiveBomMultiplier, getServingEmoji } from '../lib/servingHelpers';
 import {
   PosCheckoutModal,
   PosVoidModal,
@@ -485,7 +486,9 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
           name: foundServing.name,
           ingredientId: foundServing.ingredientId,
           disposables: foundServing.disposables,
-          priceDelta: foundServing.priceDelta
+          priceDelta: foundServing.priceDelta,
+          bomMultiplier: foundServing.bomMultiplier,
+          visualKind: foundServing.visualKind
         };
       }
     }
@@ -1594,12 +1597,20 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                           ))}
                         </div>
                       )}
-                      {item.selectedServing && (
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5 flex items-center gap-1">
-                          <span>📦</span>
-                          <span>Servir: {item.selectedServing.name}</span>
-                        </div>
-                      )}
+                      {item.selectedServing && (() => {
+                        const sMult = getEffectiveBomMultiplier(item.selectedServing);
+                        return (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5 flex items-center gap-1 flex-wrap">
+                            <span>{getServingEmoji(item.selectedServing.name, item.selectedServing.visualKind)}</span>
+                            <span>Servir: {item.selectedServing.name}</span>
+                            {sMult !== 1 && (
+                              <span className="px-1 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-mono font-black">
+                                ×{sMult}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {item.selectedModifiers.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1">
                           {item.selectedModifiers.map(mod => (
@@ -1982,12 +1993,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
               {/* 2. OPCIÓN DE SERVIR / PRESENTACIÓN */}
               {activeProductForModal.servingOptions && activeProductForModal.servingOptions.length > 0 && (() => {
                 const srvOpts = activeProductForModal.servingOptions;
-                const cupOpts = srvOpts.slice(0, 4).map((srv, idx, arr) => {
-                  const scales = arr.length === 2 ? [0.86, 1.16] : arr.length === 3 ? [0.78, 1.0, 1.24] : [0.74, 0.94, 1.12, 1.28];
-                  const lower = srv.name.toLowerCase();
-                  const shortLabel = lower.includes('16') ? '16' : lower.includes('12') ? '12' : lower.includes('8') ? '8' : lower.includes('grande') ? 'G' : lower.includes('med') ? 'M' : lower.includes('peq') || lower.includes('chico') ? 'P' : lower.includes('llev') ? 'LL' : srv.name.slice(0, 2).toUpperCase();
-                  return { id: srv.id, shortLabel, scale: scales[idx] ?? 1.0 };
-                });
+                const cupOpts = buildCupSizeOptions(srvOpts);
 
                 return (
                 <div className="mb-5 space-y-2">
@@ -2002,7 +2008,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                       raw={true}
                       hand={true}
                       brandHex={brandHex}
-                      fitKey={`cups-${cupOpts.length}`}
+                      fitKey={`cups-${cupOpts.map(c => `${c.kind}-${c.shortLabel}`).join('_')}`}
                       data={{ options: cupOpts } satisfies CupSizesData}
                       weights={cupOpts.map(o => (o.id === tempServingSelection ? 1 : 0))}
                       onClick={e => {
@@ -2019,15 +2025,15 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {srvOpts.map(srv => {
                       const isSelected = tempServingSelection === srv.id;
-                      const linkedIng = srv.ingredientId ? ingredients.find(i => i.id === srv.ingredientId) : undefined;
-                      const icon = linkedIng?.icon || (srv.name.toLowerCase().includes('llevar') ? '🛍️' : '🍽️');
+                      const icon = getServingEmoji(srv.name, srv.visualKind);
+                      const mult = getEffectiveBomMultiplier(srv);
 
                       return (
                         <button
                           key={srv.id}
                           type="button"
                           onClick={() => setTempServingSelection(srv.id)}
-                          className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                          className={`p-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 flex-wrap ${
                             isSelected
                               ? 'bg-orange-600 text-white border-orange-500 shadow-md ring-2 ring-orange-400'
                               : isLight
@@ -2037,6 +2043,11 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                         >
                           <span>{icon}</span>
                           <span>{srv.name}</span>
+                          {mult !== 1 && (
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/15 font-mono font-black">
+                              ×{mult}
+                            </span>
+                          )}
                           {srv.priceDelta && srv.priceDelta > 0 ? (
                             <span className="text-[10px] opacity-80 font-mono font-normal">
                               (+S/ {srv.priceDelta.toFixed(2)})

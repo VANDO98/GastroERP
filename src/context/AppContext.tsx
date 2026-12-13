@@ -33,6 +33,7 @@ import { initialSuppliers } from '../data/initialSuppliers';
 import { initialCombos } from '../data/initialCombos';
 import { initialCompanyConfig } from '../data/initialCompanyConfig';
 import { initialToppingsMaster } from '../data/initialToppingsMaster';
+import { getEffectiveBomMultiplier } from '../lib/servingHelpers';
 import { initialTablesConfig } from '../data/initialTablesConfig';
 import {
   socket,
@@ -1337,6 +1338,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const perUnitEntries: Array<{ ingredientId: string; qtyPerUnit: number; isDisposable: boolean }> = [];
+    const bomMult = getEffectiveBomMultiplier(item.selectedServing);
 
     if (item.isCombo && item.comboItems) {
       item.comboItems.forEach(ci => {
@@ -1360,15 +1362,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const isDisp = Boolean(bom.isDisposable || ing?.itemType === 'descartable');
         if (isDisp && !enableDisposables) return;
         if (isExcludedIngredient(targetId, ing?.name)) return;
-        perUnitEntries.push({ ingredientId: targetId, qtyPerUnit: quantity, isDisposable: isDisp });
+        perUnitEntries.push({
+          ingredientId: targetId,
+          qtyPerUnit: isDisp ? quantity : quantity * bomMult,
+          isDisposable: isDisp
+        });
       });
     }
 
-    // Slots dinámicos (ej. bolas de helado, panes, proteínas)
+    // Slots dinámicos (ej. bolas de helado, panes, proteínas) escalados por presentación
     if (item.selectedSlots && item.selectedSlots.length > 0) {
       item.selectedSlots.forEach(slot => {
         if (slot.ingredientId && slot.quantity > 0) {
-          perUnitEntries.push({ ingredientId: slot.ingredientId, qtyPerUnit: slot.quantity, isDisposable: false });
+          perUnitEntries.push({
+            ingredientId: slot.ingredientId,
+            qtyPerUnit: slot.quantity * bomMult,
+            isDisposable: false
+          });
         }
       });
     }
