@@ -861,6 +861,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const bulkImportIngredients = async (payload: {
+    nextIngredients: Ingredient[];
+    categoriesToUpsert: IngredientCategory[];
+  }) => {
+    const existingIds = new Set(ingredientCategories.map(c => c.id));
+    for (const cat of payload.categoriesToUpsert) {
+      if (existingIds.has(cat.id)) {
+        await updateIngredientCategoryApi(cat.id, cat);
+      } else {
+        await saveIngredientCategory(cat);
+      }
+    }
+
+    if (payload.categoriesToUpsert.length > 0) {
+      const catById = new Map(ingredientCategories.map(c => [c.id, c]));
+      payload.categoriesToUpsert.forEach(c => catById.set(c.id, c));
+      const mergedCats = Array.from(catById.values());
+      setIngredientCategories(mergedCats);
+      setCustomIngredientCategories(mergedCats.map(c => c.name));
+    }
+
+    await saveIngredients(payload.nextIngredients);
+    setIngredients(payload.nextIngredients);
+  };
+
+  const bulkImportRecipes = async (payload: { nextMenuConfig: MenuConfig; nextIngredients?: Ingredient[] }) => {
+    await saveMenuConfig(payload.nextMenuConfig);
+    setMenuConfig(payload.nextMenuConfig);
+    if (payload.nextIngredients) {
+      await saveIngredients(payload.nextIngredients);
+      setIngredients(payload.nextIngredients);
+    }
+  };
+
   // Cálculo auxiliar de descartables (Regla mixta: ≤ S/1.50 cobra S/1.00; > S/1.50 cobra costo real)
   const computeTableDisposablesCharge = (items: OrderItem[], enableDisposables: boolean): number => {
     if (!enableDisposables || items.length === 0) return 0;
@@ -2425,11 +2459,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addNewProductRecipe,
         updateProductRecipe,
         addRecipeCategory,
+        bulkImportRecipes,
         ingredients,
         updateIngredientStock,
         updateIngredient,
         applySuggestedStockLevels,
         addIngredient,
+        bulkImportIngredients,
         customIngredientCategories,
         ingredientCategories,
         addIngredientCategory,

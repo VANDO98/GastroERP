@@ -5,7 +5,8 @@ import {
   Sparkles,
   Search,
   Edit3,
-  Filter
+  Filter,
+  FileSpreadsheet
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Product, BomItem, QuickModifier, FlavorSlotConfig, ServingOptionConfig } from '../types';
@@ -23,6 +24,7 @@ import { SodaIcon } from './ui/SodaIcons';
 import type { FoodCostCupData } from '../lib/colorfigures/figures';
 import { RecipeCreateModal } from './recipes/RecipeCreateModal';
 import { RecipeEditModal } from './recipes/RecipeEditModal';
+import { BulkExcelImportModal } from './BulkExcelImportModal';
 
 export const RecipesModule: React.FC = () => {
   const {
@@ -106,6 +108,7 @@ export const RecipesModule: React.FC = () => {
 
   // Nueva Categoría de Receta
   const [showAddCatModal, setShowAddCatModal] = useState<boolean>(false);
+  const [showBulkImportModal, setShowBulkImportModal] = useState<boolean>(false);
   const [newCatName, setNewCatName] = useState<string>('');
   const [newCatLine, setNewCatLine] = useState<string>(menuConfig.lines[0]?.id || '');
 
@@ -483,13 +486,28 @@ export const RecipesModule: React.FC = () => {
           </h2>
         </div>
 
-        <button
-          onClick={handleOpenNewRecipeModal}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20 transition-all active:scale-95"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" />
-          <span>CREAR NUEVA RECETA</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowBulkImportModal(true)}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl border font-black text-xs shadow transition-all active:scale-95 cursor-pointer ${
+              isLight
+                ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50 shadow-emerald-100'
+                : 'bg-slate-900 border-emerald-600/40 text-emerald-400 hover:bg-slate-800'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
+            <span>CARGA MASIVA EXCEL</span>
+          </button>
+
+          <button
+            onClick={handleOpenNewRecipeModal}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20 transition-all active:scale-95"
+          >
+            <Plus className="w-4 h-4 stroke-[3]" />
+            <span>CREAR NUEVA RECETA</span>
+          </button>
+        </div>
       </div>
 
       {/* Master-Detail Layout de Recetas (3 Columnas: Categorías a la Izquierda, Catálogo al Centro, Receta Detallada a la Derecha) */}
@@ -1358,6 +1376,13 @@ export const RecipesModule: React.FC = () => {
         editServingOptions={editServingOptions}
         setEditServingOptions={setEditServingOptions}
       />
+      {/* Modal de carga masiva por Excel (.xlsx) */}
+      {showBulkImportModal && (
+        <BulkExcelImportModal
+          domain="recipes"
+          onClose={() => setShowBulkImportModal(false)}
+        />
+      )}
     </div>
   );
 };

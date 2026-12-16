@@ -75,6 +75,7 @@ export interface AppContextType {
   addNewProductRecipe: (product: Product, lineId: string, categoryId: string) => void;
   updateProductRecipe: (product: Product) => void;
   addRecipeCategory: (name: string, lineId: string) => void;
+  bulkImportRecipes: (payload: { nextMenuConfig: MenuConfig; nextIngredients?: Ingredient[] }) => Promise<void>;
 
   // Insumos e Inventario Maestro
   ingredients: Ingredient[];
@@ -82,6 +83,10 @@ export interface AppContextType {
   updateIngredient: (updated: Ingredient) => void;
   applySuggestedStockLevels: (updates: Array<{ ingredientId: string; minStock?: number; maxStock?: number | null }>) => void;
   addIngredient: (newIng: Omit<Ingredient, 'id' | 'batches'> & { initialUnitCost?: number }) => void;
+  bulkImportIngredients: (payload: {
+    nextIngredients: Ingredient[];
+    categoriesToUpsert: IngredientCategory[];
+  }) => Promise<void>;
   customIngredientCategories: string[];
   ingredientCategories: IngredientCategory[];
   addIngredientCategory: (cat: string | (Omit<IngredientCategory, 'id'> & { id?: string })) => Promise<void>;

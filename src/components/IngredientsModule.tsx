@@ -16,13 +16,15 @@ import {
   Sparkles,
   FileText,
   Clock,
-  Hourglass
+  Hourglass,
+  FileSpreadsheet
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Ingredient, MeasurementUnit, ItemType, IngredientCategory } from '../types';
 import { EmojiPicker, extractFirstEmoji } from './EmojiPicker';
 import { IngredientQuickDrawer } from './IngredientQuickDrawer';
 import { IngredientFullEditorModal } from './IngredientFullEditorModal';
+import { BulkExcelImportModal } from './BulkExcelImportModal';
 import { getEffectiveLeadTime, getEffectiveShelfLife } from '../lib/ingredientHelpers';
 
 interface IngredientsModuleProps {
@@ -53,6 +55,7 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
   const [showValuationModal, setShowValuationModal] = useState<boolean>(false);
   const [drawerIngredientId, setDrawerIngredientId] = useState<string | null>(null);
   const [fullEditorIngredient, setFullEditorIngredient] = useState<Ingredient | null>(null);
+  const [showBulkImportModal, setShowBulkImportModal] = useState<boolean>(false);
 
   // Modal para Crear / Editar Categoría Dinámica
   const [showCategoryModal, setShowCategoryModal] = useState<boolean>(false);
@@ -338,6 +341,19 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
               <span>KÁRDEX VALORIZADO (FIFO)</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowBulkImportModal(true)}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl font-black text-xs border shadow transition-all active:scale-95 cursor-pointer ${
+              isLight
+                ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50 shadow-emerald-100'
+                : 'bg-slate-900 border-emerald-600/40 text-emerald-400 hover:bg-slate-800 shadow-black/40'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
+            <span>CARGA MASIVA EXCEL</span>
+          </button>
 
           <button
             onClick={() => setShowAddModal(true)}
@@ -1421,6 +1437,13 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
             setFullEditorIngredient(null);
             setDrawerIngredientId(updated.id);
           }}
+        />
+      )}
+      {/* Modal de carga masiva por Excel (.xlsx) */}
+      {showBulkImportModal && (
+        <BulkExcelImportModal
+          domain="ingredients"
+          onClose={() => setShowBulkImportModal(false)}
         />
       )}
     </div>

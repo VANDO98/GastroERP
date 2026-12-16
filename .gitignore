@@ -19,6 +19,7 @@ tmp/
 
 # Base de datos y respaldos locales
 data/
+data_*/
 *.sqlite*
 *.db
 *.db-*
