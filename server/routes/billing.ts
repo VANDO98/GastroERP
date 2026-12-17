@@ -125,6 +125,67 @@ export function createBillingRouter(io: Server) {
     }
   });
 
+  // Proxy autenticado same-origin para visualizar/descargar el PDF oficial sin bloqueos CORS/CSP en WebView Android
+  router.get('/billing/documents/:id/pdf', requirePermission('billing:emit_cpe'), async (req, res) => {
+    try {
+      const db = getDb();
+      const docId = String(req.params.id || '').trim();
+      if (!docId) {
+        return res.status(400).json({ error: 'ID de comprobante requerido.' });
+      }
+      const row = db
+        .prepare('SELECT id, full_number, pdf_url FROM electronic_documents WHERE id = ?')
+        .get(docId) as { id: string; full_number?: string; pdf_url?: string } | undefined;
+
+      if (!row) {
+        return res.status(404).json({ error: 'Comprobante no encontrado.' });
+      }
+      const rawUrl = String(row.pdf_url || '').trim();
+      if (!rawUrl) {
+        return res.status(404).json({ error: 'Este comprobante aún no tiene PDF oficial disponible.' });
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ error: 'URL de PDF inválida.' });
+      }
+
+      const allowedHosts = new Set(['sandbox.apisunat.pe', 'app.apisunat.pe']);
+      const cfg = db.prepare("SELECT api_url FROM fiscal_config WHERE id = 'current'").get() as
+        | { api_url?: string }
+        | undefined;
+      if (cfg?.api_url) {
+        try {
+          allowedHosts.add(new URL(cfg.api_url).hostname.toLowerCase());
+        } catch {
+          // ignorar api_url malformada
+        }
+      }
+
+      if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
+        return res.status(403).json({ error: 'Origen de PDF no permitido.' });
+      }
+
+      const upstream = await fetch(parsedUrl.toString(), { signal: AbortSignal.timeout(15000) });
+      if (!upstream.ok) {
+        return res.status(502).json({ error: `No se pudo obtener el PDF oficial (HTTP ${upstream.status}).` });
+      }
+
+      const pdfBuffer = Buffer.from(await upstream.arrayBuffer());
+      const safeName = String(row.full_number || row.id).replace(/[^A-Za-z0-9_-]/g, '_');
+      const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}.pdf"`);
+      return res.send(pdfBuffer);
+    } catch (err) {
+      handleBillingError(res, err);
+    }
+  });
+
   router.post('/billing/emit', requirePermission('billing:emit_cpe'), async (req, res) => {
     try {
       const db = getDb();

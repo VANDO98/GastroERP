@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   ShoppingCart,
   Clock,
+  Receipt,
   Sun,
   Moon,
   Palette,
@@ -14,22 +15,28 @@ import { useApp, type StaffRole } from '../../context/AppContext';
 import { SodaIcon } from '../ui/SodaIcons';
 import { MobilePosView } from './MobilePosView';
 import { MobileKdsView } from './MobileKdsView';
+import { MobileBillingView } from './MobileBillingView';
 
 declare global {
   interface Window {
     GastroAndroidBridge?: {
       openServerSettings?: () => void;
+      openExternalUrl?: (url: string) => void;
+      sharePdfUrl?: (pdfUrl: string, fileName?: string) => void;
+      sharePdfBase64?: (base64Pdf: string, fileName?: string) => void;
+      printCurrentPage?: (jobName?: string) => void;
       vibrate?: (ms: number) => void;
       getServerUrl?: () => string;
     };
   }
 }
 
-export type MobileMainTab = 'pos' | 'kds';
+export type MobileMainTab = 'pos' | 'kds' | 'docs';
 
 function canUseMobileTab(role: StaffRole | undefined | null, tab: MobileMainTab): boolean {
   if (!role) return true;
   if (tab === 'pos') return role === 'master_tech' || role === 'admin' || role === 'caja' || role === 'mozo';
+  if (tab === 'docs') return role === 'master_tech' || role === 'admin' || role === 'caja';
   return role === 'master_tech' || role === 'admin' || role === 'caja' || role === 'mozo' || role === 'barra';
 }
 
@@ -51,6 +58,7 @@ export const MobileAppShell: React.FC = () => {
   const userRole = currentUser?.role;
   const allowPos = canUseMobileTab(userRole, 'pos');
   const allowKds = canUseMobileTab(userRole, 'kds');
+  const allowDocs = canUseMobileTab(userRole, 'docs');
 
   const [activeTab, setActiveTab] = useState<MobileMainTab>(() =>
     allowPos ? 'pos' : 'kds'
@@ -62,7 +70,13 @@ export const MobileAppShell: React.FC = () => {
   // Asegurar pestaña permitida según el rol activo
   const resolvedTab: MobileMainTab =
     activeTab === 'pos' && !allowPos
-      ? 'kds'
+      ? allowDocs
+        ? 'docs'
+        : 'kds'
+      : activeTab === 'docs' && !allowDocs
+      ? allowPos
+        ? 'pos'
+        : 'kds'
       : activeTab === 'kds' && !allowKds
       ? 'pos'
       : activeTab;
@@ -74,7 +88,12 @@ export const MobileAppShell: React.FC = () => {
     };
   }, []);
 
-  const titleText = resolvedTab === 'pos' ? 'POS Salón' : 'KDS Barra';
+  const titleText =
+    resolvedTab === 'pos'
+      ? 'POS Salón'
+      : resolvedTab === 'docs'
+      ? 'Comprobantes'
+      : 'KDS Barra';
 
   return (
     <div
@@ -223,18 +242,20 @@ export const MobileAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Contenido principal exclusivo POS / KDS */}
+      {/* Contenido principal exclusivo POS / KDS / Comprobantes */}
       <main className="flex-1 flex flex-col overflow-hidden min-h-0">
         {resolvedTab === 'pos' && allowPos ? (
           <MobilePosView />
+        ) : resolvedTab === 'docs' && allowDocs ? (
+          <MobileBillingView />
         ) : (
           <MobileKdsView />
         )}
       </main>
 
-      {/* Barra inferior Material 3 exclusiva de POS y KDS Barra */}
+      {/* Barra inferior Material 3 exclusiva de POS, Comprobantes y KDS Barra */}
       <nav
-        aria-label="Navegación Móvil POS y KDS"
+        aria-label="Navegación Móvil POS, Comprobantes y KDS"
         className={`h-16 shrink-0 border-t flex items-center justify-around px-3 z-30 safe-pb ${
           isLight
             ? 'bg-white border-slate-200 text-slate-600'
@@ -289,6 +310,29 @@ export const MobileAppShell: React.FC = () => {
               )}
             </div>
             <span className="text-xs leading-none">KDS Barra</span>
+          </button>
+        )}
+
+        {allowDocs && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('docs')}
+            className={`flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-all ${
+              resolvedTab === 'docs'
+                ? 'text-orange-600 dark:text-orange-400 font-black'
+                : 'font-semibold opacity-75'
+            }`}
+          >
+            <div
+              className={`px-5 py-1 rounded-full transition-colors ${
+                resolvedTab === 'docs'
+                  ? 'bg-orange-500/15'
+                  : 'bg-transparent'
+              }`}
+            >
+              <Receipt className="w-5 h-5" />
+            </div>
+            <span className="text-xs leading-none">Comprobantes</span>
           </button>
         )}
       </nav>

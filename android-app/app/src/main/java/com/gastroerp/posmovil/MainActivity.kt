@@ -2,14 +2,19 @@ package com.gastroerp.posmovil
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.text.InputType
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -30,6 +35,9 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -72,6 +80,9 @@ class MainActivity : AppCompatActivity() {
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
         webView.addJavascriptInterface(GastroAndroidBridge(), "GastroAndroidBridge")
+        webView.setDownloadListener { url, _, _, _, _ ->
+            openUrlInSystemBrowser(url)
+        }
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -341,10 +352,176 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun openUrlInSystemBrowser(rawUrl: String?) {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (!trimmed.startsWith("https://", ignoreCase = true) &&
+            !trimmed.startsWith("http://", ignoreCase = true)
+        ) {
+            return
+        }
+        runOnUiThread {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)))
+            } catch (_: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "No hay una app disponible para abrir el documento.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     inner class GastroAndroidBridge {
         @JavascriptInterface
         fun openServerSettings() {
             runOnUiThread { showServerConfigDialog(initialSetup = false) }
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(url: String) {
+            openUrlInSystemBrowser(url)
+        }
+
+        private fun sanitizePdfFileName(fileName: String?): String {
+            val baseSanitized = (fileName ?: "Comprobante.pdf")
+                .trim()
+                .replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                .ifEmpty { "Comprobante.pdf" }
+            return if (baseSanitized.endsWith(".pdf", ignoreCase = true)) {
+                baseSanitized
+            } else {
+                "$baseSanitized.pdf"
+            }
+        }
+
+        private fun launchSharePdfFile(outFile: File, safeFileName: String) {
+            val uri = FileProvider.getUriForFile(
+                this@MainActivity,
+                "$packageName.fileprovider",
+                outFile
+            )
+            runOnUiThread {
+                try {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, safeFileName)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Compartir PDF"))
+                } catch (_: Exception) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No se encontró una aplicación para compartir.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun sharePdfUrl(rawUrl: String, fileName: String?) {
+            val trimmed = rawUrl.trim()
+            if (!trimmed.startsWith("https://", ignoreCase = true) &&
+                !trimmed.startsWith("http://", ignoreCase = true)
+            ) {
+                return
+            }
+
+            val safeFileName = sanitizePdfFileName(fileName)
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Preparando PDF para compartir...",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+
+            thread {
+                try {
+                    val conn = URL(trimmed).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 15000
+                    conn.instanceFollowRedirects = true
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        conn.disconnect()
+                        throw IllegalStateException("HTTP $code")
+                    }
+
+                    val shareDir = File(cacheDir, "shared_pdfs").apply { mkdirs() }
+                    val outFile = File(shareDir, safeFileName)
+                    conn.inputStream.use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    conn.disconnect()
+                    launchSharePdfFile(outFile, safeFileName)
+                } catch (ex: Exception) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Error al preparar PDF: ${ex.message ?: "Sin conexión"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun sharePdfBase64(base64Pdf: String, fileName: String?) {
+            val clean = base64Pdf.substringAfter("base64,", base64Pdf).trim()
+            if (clean.isEmpty()) return
+            val safeFileName = sanitizePdfFileName(fileName)
+
+            thread {
+                try {
+                    val pdfBytes = Base64.decode(clean, Base64.DEFAULT)
+                    val shareDir = File(cacheDir, "shared_pdfs").apply { mkdirs() }
+                    val outFile = File(shareDir, safeFileName)
+                    FileOutputStream(outFile).use { output ->
+                        output.write(pdfBytes)
+                    }
+                    launchSharePdfFile(outFile, safeFileName)
+                } catch (ex: Exception) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Error al compartir ticket PDF: ${ex.message ?: "Error"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun printCurrentPage(jobName: String?) {
+            val safeJob = jobName?.trim()?.takeIf { it.isNotEmpty() } ?: "GastroERP_Comprobante"
+            runOnUiThread {
+                try {
+                    val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                    if (printManager == null) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Servicio de impresión no disponible.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@runOnUiThread
+                    }
+                    val adapter = webView.createPrintDocumentAdapter(safeJob)
+                    printManager.print(safeJob, adapter, PrintAttributes.Builder().build())
+                } catch (_: Exception) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No se pudo iniciar la impresión.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
 
         @JavascriptInterface

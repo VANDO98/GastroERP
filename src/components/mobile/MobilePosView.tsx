@@ -42,6 +42,13 @@ import {
   PosTransferModal,
   PosTicketModal
 } from '../PosOperationalModals';
+import {
+  fetchPosFiscalConfigApi,
+  emitBillingDocumentApi,
+  socket,
+  type PosFiscalConfigDto,
+  type ElectronicDocumentDto
+} from '../../services/apiService';
 import { ColorFigure } from '../ui/ColorFigure';
 import type { CupSizesData, SodaTableData } from '../../lib/colorfigures/figures';
 import { buildCupSizeOptions, getEffectiveBomMultiplier, getServingEmoji } from '../../lib/servingHelpers';
@@ -82,11 +89,60 @@ export const MobilePosView: React.FC = () => {
   } = useApp();
 
   const isLight = themeMode !== 'dark';
-  const canCheckout = !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja';
-  const canVoidSent = !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja';
+  const canCheckout =
+    !currentUser ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'master_tech' ||
+    currentUser.role === 'caja';
+  const canVoidSent =
+    !currentUser ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'master_tech' ||
+    currentUser.role === 'caja';
   const canManage86 =
-    !currentUser || currentUser.role === 'admin' || currentUser.role === 'caja' || currentUser.role === 'barra';
+    !currentUser ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'master_tech' ||
+    currentUser.role === 'caja' ||
+    currentUser.role === 'barra';
   const isCashOpen = Boolean(activeCashShift);
+  const [posFiscalConfig, setPosFiscalConfig] = useState<PosFiscalConfigDto | null>(null);
+
+  const productTaxMap = useMemo(() => {
+    const map = new Map<string, '10' | '20' | '30'>();
+    for (const line of menuConfig.lines) {
+      for (const cat of line.categories) {
+        for (const p of cat.products) {
+          if (p.taxAffectation === '20' || p.taxAffectation === '30' || p.taxAffectation === '10') {
+            map.set(p.id, p.taxAffectation);
+          }
+        }
+      }
+    }
+    return map;
+  }, [menuConfig]);
+
+  useEffect(() => {
+    if (!canCheckout) return;
+    let mounted = true;
+    const loadFiscal = async () => {
+      try {
+        const cfg = await fetchPosFiscalConfigApi();
+        if (mounted) setPosFiscalConfig(cfg);
+      } catch {
+        // En entornos sin permisos o transición de arranque, mantener null
+      }
+    };
+    void loadFiscal();
+    const handleFiscalUpdate = () => {
+      void loadFiscal();
+    };
+    socket.on('fiscal:updated', handleFiscalUpdate);
+    return () => {
+      mounted = false;
+      socket.off('fiscal:updated', handleFiscalUpdate);
+    };
+  }, [canCheckout]);
 
   const [step, setStep] = useState<MobilePosStep>('tables');
   const [zoneFilter, setZoneFilter] = useState<'all' | 'salon' | 'terraza' | 'barra' | 'llevar'>('all');
@@ -158,7 +214,10 @@ export const MobilePosView: React.FC = () => {
   const [checkoutModalMethod, setCheckoutModalMethod] = useState<'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto' | null>(null);
   const [voidTarget, setVoidTarget] = useState<{ mode: 'item' | 'all'; itemId?: string; title: string; hasSent: boolean } | null>(null);
   const [showTransferModal, setShowTransferModal] = useState<boolean>(false);
-  const [ticketModalState, setTicketModalState] = useState<{ order: Order | null } | null>(null);
+  const [ticketModalState, setTicketModalState] = useState<{
+    order: Order | null;
+    electronicDoc?: ElectronicDocumentDto | null;
+  } | null>(null);
 
   const autoDisposablesCost = useMemo(() => {
     if (!activeTable.enableDisposables || activeTable.items.length === 0) return 0;
@@ -2134,24 +2193,109 @@ export const MobilePosView: React.FC = () => {
         initialMethod={checkoutModalMethod || 'efectivo'}
         autoDisposablesCharge={autoDisposablesCharge}
         isLight={isLight}
-        onConfirm={(method, options, openReceiptAfter) => {
+        fiscalConfig={posFiscalConfig}
+        onConfirm={(method, options, openReceiptAfter, fiscalSelection) => {
           const isPartialSplit = Boolean(
             options.splitItemIds &&
               options.splitItemIds.length > 0 &&
               options.splitItemIds.length < activeTable.items.length
           );
-          const createdOrder = checkoutAndCloseTable(activeTable.tableId, method, options);
+          const createdOrder = checkoutAndCloseTable(activeTable.tableId, method, {
+            ...options,
+            igvRate: posFiscalConfig?.igvRate,
+            taxRegime: posFiscalConfig?.taxRegime
+          });
           setCheckoutModalMethod(null);
           try {
             confetti({ particleCount: 50, spread: 70, origin: { y: 0.85 } });
           } catch {
             // Ignorar error de confetti
           }
-          if (openReceiptAfter) {
-            setTicketModalState({ order: createdOrder });
-          } else if (!isPartialSplit) {
-            setStep('tables');
+
+          const shouldEmitDoc = Boolean(fiscalSelection);
+          const shouldShowTicket = openReceiptAfter || (fiscalSelection && fiscalSelection.docType !== '00');
+
+          if (!shouldEmitDoc || !fiscalSelection) {
+            if (openReceiptAfter) {
+              setTicketModalState({ order: createdOrder, electronicDoc: null });
+            } else if (!isPartialSplit) {
+              setStep('tables');
+            }
+            return;
           }
+
+          const isCourtesy = Boolean(fiscalSelection.isFreeCourtesy);
+          const billingItems = createdOrder.items.map(it => ({
+            description: it.name,
+            quantity: it.quantity,
+            unitPriceWithIgv: Number((it.itemTotal / Math.max(1, it.quantity)).toFixed(2)),
+            lineTotalWithIgv: Number(it.itemTotal.toFixed(2)),
+            taxAffectation: (isCourtesy ? '21' : productTaxMap.get(it.productId) || '10') as '10' | '20' | '30' | '21'
+          }));
+          if (Array.isArray(createdOrder.manualDisposables)) {
+            createdOrder.manualDisposables.forEach(d => {
+              if ((d.unitPrice || 0) > 0 && (d.quantity || 0) > 0) {
+                billingItems.push({
+                  description: d.name,
+                  quantity: d.quantity,
+                  unitPriceWithIgv: Number(d.unitPrice.toFixed(2)),
+                  lineTotalWithIgv: Number((d.unitPrice * d.quantity).toFixed(2)),
+                  taxAffectation: (isCourtesy ? '21' : '10') as '10' | '20' | '30' | '21'
+                });
+              }
+            });
+          }
+          if ((createdOrder.disposablesCharged || 0) > 0) {
+            const manualsAlready = (createdOrder.manualDisposables || []).reduce(
+              (acc, d) => acc + (d.unitPrice || 0) * (d.quantity || 0),
+              0
+            );
+            const autoDisp = Number(Math.max(0, (createdOrder.disposablesCharged || 0) - manualsAlready).toFixed(2));
+            if (autoDisp > 0) {
+              billingItems.push({
+                description: 'Empaque / Descartables',
+                quantity: 1,
+                unitPriceWithIgv: autoDisp,
+                lineTotalWithIgv: autoDisp,
+                taxAffectation: (isCourtesy ? '21' : '10') as '10' | '20' | '30' | '21'
+              });
+            }
+          }
+
+          void (async () => {
+            try {
+              const res = await emitBillingDocumentApi({
+                saleId: createdOrder.id,
+                docType: fiscalSelection.docType,
+                customer: fiscalSelection.customer,
+                items: billingItems,
+                discountAmount: createdOrder.discountAmount || 0,
+                ...(fiscalSelection.dueDate ? { dueDate: fiscalSelection.dueDate } : {}),
+                ...(fiscalSelection.observation ? { observation: fiscalSelection.observation } : {}),
+                ...(fiscalSelection.purchaseOrderRef ? { purchaseOrderRef: fiscalSelection.purchaseOrderRef } : {}),
+                ...(fiscalSelection.installments ? { installments: fiscalSelection.installments } : {}),
+                ...(fiscalSelection.detraction ? { detraction: fiscalSelection.detraction } : {}),
+                ...(fiscalSelection.retention ? { retention: fiscalSelection.retention } : {}),
+                ...(fiscalSelection.prepayments ? { prepayments: fiscalSelection.prepayments } : {})
+              });
+              if (shouldShowTicket) {
+                setTicketModalState({ order: createdOrder, electronicDoc: res.document });
+              } else if (!isPartialSplit) {
+                setStep('tables');
+              }
+            } catch (err: any) {
+              setPosNotice(
+                `Venta #${createdOrder.ticketNumber} cobrada, pero ocurrió un aviso al emitir comprobante: ${
+                  err?.message || 'Error de emisión'
+                }`
+              );
+              if (shouldShowTicket) {
+                setTicketModalState({ order: createdOrder, electronicDoc: null });
+              } else if (!isPartialSplit) {
+                setStep('tables');
+              }
+            }
+          })();
         }}
       />
 
@@ -2193,11 +2337,19 @@ export const MobilePosView: React.FC = () => {
 
       <PosTicketModal
         isOpen={Boolean(ticketModalState)}
-        onClose={() => setTicketModalState(null)}
+        onClose={() => {
+          const hadOrder = Boolean(ticketModalState?.order);
+          setTicketModalState(null);
+          if (hadOrder && activeTable.items.length === 0) {
+            setStep('tables');
+          }
+        }}
         companyConfig={companyConfig}
         order={ticketModalState?.order || null}
         tablePreview={activeTable}
         autoDisposablesCharge={autoDisposablesCharge}
+        electronicDoc={ticketModalState?.electronicDoc || null}
+        igvRate={posFiscalConfig?.igvRate ?? 0.18}
       />
     </div>
   );

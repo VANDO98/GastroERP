@@ -11,7 +11,8 @@ import {
   Split,
   X,
   FileCheck2,
-  RefreshCw
+  RefreshCw,
+  Share2
 } from 'lucide-react';
 import type { CompanyConfig, Order, TableOrder } from '../types';
 import type { CheckoutOptions } from '../context/AppContext';
@@ -25,6 +26,8 @@ import {
   type PosFiscalConfigDto
 } from '../services/apiService';
 import { generateQrDataUrl } from '../lib/qrSvg';
+import { triggerDocumentPrint } from '../lib/deviceMode';
+import { shareOrDownloadTicketPdf } from '../lib/ticketPdfGenerator';
 import { getCustomerDocInputProps, sanitizeCustomerDocNumber } from '../lib/docSanitizer';
 import { formatIgvRateLabel, getDocTypeTitle, getSunatStatusLabel } from './BillingReceiptModal';
 
@@ -1459,6 +1462,8 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
   electronicDoc = null,
   igvRate = 0.18
 }) => {
+  const [sharingPdf, setSharingPdf] = useState(false);
+
   if (!isOpen) return null;
 
   const isPreBill = !order && Boolean(tablePreview);
@@ -1485,9 +1490,9 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
   const sunatStatus = electronicDoc ? getSunatStatusLabel(electronicDoc.status) : null;
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white text-slate-900 rounded-2xl max-w-xs w-full shadow-2xl overflow-hidden border border-slate-300">
-        <div className="p-4 font-mono text-[11px] leading-snug space-y-2 max-h-[75vh] overflow-y-auto print:max-h-none">
+    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:static print:bg-white print:p-0 print:overflow-visible">
+      <div className="bg-white text-slate-900 rounded-2xl max-w-xs w-full shadow-2xl overflow-hidden border border-slate-300 print:border-0 print:shadow-none print:max-w-none print:overflow-visible">
+        <div className="gastro-print-area gastro-print-ticket p-4 font-mono text-[11px] leading-snug space-y-2 max-h-[75vh] overflow-y-auto print:max-h-none">
           <div className="text-center border-b border-dashed border-slate-400 pb-2">
             <div className="font-black text-sm uppercase">{companyConfig.tradeName || 'GastroERP'}</div>
             <div className="text-[10px]">{companyConfig.businessName}</div>
@@ -1613,21 +1618,50 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
           </div>
         </div>
 
-        <div className="p-3 bg-slate-100 border-t border-slate-200 flex gap-2 print:hidden">
+        <div className="p-3 bg-slate-100 border-t border-slate-200 space-y-2 print:hidden">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={sharingPdf}
+              onClick={() => {
+                setSharingPdf(true);
+                void shareOrDownloadTicketPdf({
+                  companyConfig,
+                  doc: electronicDoc,
+                  order,
+                  tablePreview,
+                  autoDisposablesCharge,
+                  igvRate: activeIgvRate
+                })
+                  .catch(() => {})
+                  .finally(() => setSharingPdf(false));
+              }}
+              className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{sharingPdf ? 'Generando...' : 'Compartir PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerDocumentPrint(
+                  electronicDoc
+                    ? `Comprobante_${electronicDoc.fullNumber}`
+                    : `Ticket_${order?.ticketNumber || 'PreCuenta'}`
+                )
+              }
+              className="px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span>Imprimir 80mm</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs"
+            className="w-full py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-bold text-xs"
           >
             Cerrar
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-1.5"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Imprimir 80mm</span>
           </button>
         </div>
       </div>

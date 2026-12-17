@@ -1,7 +1,10 @@
-import React, { useMemo } from 'react';
-import { Printer, X, QrCode, CheckCircle2, Clock, AlertTriangle, XCircle } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Printer, Share2, X, QrCode, CheckCircle2, Clock, AlertTriangle, XCircle } from 'lucide-react';
 import type { CompanyConfig } from '../types';
 import type { ElectronicDocumentDto } from '../services/apiService';
+import { useApp } from '../context/AppContext';
+import { triggerDocumentPrint } from '../lib/deviceMode';
+import { shareOrDownloadTicketPdf } from '../lib/ticketPdfGenerator';
 import { generateQrDataUrl } from '../lib/qrSvg';
 
 export interface BillingReceiptModalProps {
@@ -77,6 +80,14 @@ export const BillingReceiptModal: React.FC<BillingReceiptModalProps> = ({
   document: doc,
   companyConfig
 }) => {
+  const { orders } = useApp();
+  const [sharingPdf, setSharingPdf] = useState(false);
+
+  const linkedOrder = useMemo(
+    () => (doc?.saleId ? orders.find(o => o.id === doc.saleId) || null : null),
+    [doc?.saleId, orders]
+  );
+
   const qrDataUrl = useMemo(() => {
     if (!doc?.qrString) return '';
     try {
@@ -92,8 +103,8 @@ export const BillingReceiptModal: React.FC<BillingReceiptModalProps> = ({
   const igvLabel = formatIgvRateLabel(doc.igvRate ?? 0.18);
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white text-slate-900 rounded-2xl max-w-xs w-full shadow-2xl overflow-hidden border border-slate-300">
+    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:static print:bg-white print:p-0 print:overflow-visible">
+      <div className="bg-white text-slate-900 rounded-2xl max-w-xs w-full shadow-2xl overflow-hidden border border-slate-300 print:border-0 print:shadow-none print:max-w-none print:overflow-visible">
         <div className="flex items-center justify-between px-4 py-2.5 bg-slate-100 border-b border-slate-200 print:hidden">
           <span className="text-xs font-black text-slate-700 flex items-center gap-1.5">
             <QrCode className="w-3.5 h-3.5 text-orange-600" />
@@ -108,7 +119,7 @@ export const BillingReceiptModal: React.FC<BillingReceiptModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 font-mono text-[11px] leading-snug space-y-2.5 max-h-[75vh] overflow-y-auto print:max-h-none">
+        <div className="gastro-print-area gastro-print-ticket p-4 font-mono text-[11px] leading-snug space-y-2.5 max-h-[75vh] overflow-y-auto print:max-h-none">
           <div className="text-center border-b border-dashed border-slate-400 pb-2">
             <div className="font-black text-sm uppercase">{companyConfig.tradeName || 'GastroERP'}</div>
             <div className="text-[10px]">{companyConfig.businessName}</div>
@@ -136,15 +147,78 @@ export const BillingReceiptModal: React.FC<BillingReceiptModalProps> = ({
             {doc.customerAddress && <div>Dir.: {doc.customerAddress}</div>}
           </div>
 
-          <div className="space-y-1 text-[11px] border-b border-dashed border-slate-400 pb-2">
-            <div className="flex justify-between">
-              <span>Op. Gravada:</span>
-              <span>S/ {doc.taxableAmount.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>IGV ({igvLabel}):</span>
-              <span>S/ {doc.igvAmount.toFixed(2)}</span>
-            </div>
+          <div className="space-y-1.5 border-b border-dashed border-slate-400 pb-2">
+            {linkedOrder && linkedOrder.items.length > 0 && (
+              <div className="space-y-1 pb-1.5 mb-1 border-b border-dashed border-slate-300 text-[10px]">
+                <div className="flex justify-between font-bold text-slate-600">
+                  <span>CANT / DESCRIPCIÓN</span>
+                  <span>TOTAL</span>
+                </div>
+                {linkedOrder.items.map((it, idx) => (
+                  <div key={it.id || idx}>
+                    <div className="flex justify-between gap-2 font-bold">
+                      <span>
+                        {it.quantity}x {it.name}
+                      </span>
+                      <span className="shrink-0">S/ {Number(it.itemTotal).toFixed(2)}</span>
+                    </div>
+                    {it.selectedModifiers && it.selectedModifiers.length > 0 && (
+                      <div className="text-[9px] text-slate-600 pl-2">
+                        + {it.selectedModifiers.map(m => m.label).join(', ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {linkedOrder.manualDisposables?.map((d, idx) =>
+                  (d.unitPrice || 0) > 0 && (d.quantity || 0) > 0 ? (
+                    <div key={`md-${idx}`} className="flex justify-between gap-2">
+                      <span>
+                        {d.quantity}x {d.name}
+                      </span>
+                      <span className="shrink-0">
+                        S/ {(Number(d.unitPrice) * Number(d.quantity)).toFixed(2)}
+                      </span>
+                    </div>
+                  ) : null
+                )}
+                {(linkedOrder.disposablesCharged || 0) > 0 && (() => {
+                  const manualsTotal = (linkedOrder.manualDisposables || []).reduce(
+                    (acc, d) => acc + (Number(d.unitPrice) || 0) * (Number(d.quantity) || 0),
+                    0
+                  );
+                  const autoDisp = Number(
+                    Math.max(0, (linkedOrder.disposablesCharged || 0) - manualsTotal).toFixed(2)
+                  );
+                  return autoDisp > 0 ? (
+                    <div className="flex justify-between gap-2">
+                      <span>Empaque / Descartables</span>
+                      <span className="shrink-0">S/ {autoDisp.toFixed(2)}</span>
+                    </div>
+                  ) : null;
+                })()}
+                {linkedOrder.discountAmount ? (
+                  <div className="flex justify-between text-rose-700 font-bold">
+                    <span>Descuento ({linkedOrder.discountReason || 'Aplicado'})</span>
+                    <span>- S/ {Number(linkedOrder.discountAmount).toFixed(2)}</span>
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {(doc.igvRate ?? 0.18) <= 0.0001 ? (
+              <div className="text-[10px] text-slate-600">Régimen NRUS (Sin IGV)</div>
+            ) : (
+              <>
+                <div className="flex justify-between">
+                  <span>Op. Gravada:</span>
+                  <span>S/ {doc.taxableAmount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>IGV ({igvLabel}):</span>
+                  <span>S/ {doc.igvAmount.toFixed(2)}</span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between font-black text-sm pt-1 border-t border-slate-300">
               <span>IMPORTE TOTAL:</span>
               <span>S/ {doc.totalAmount.toFixed(2)}</span>
@@ -196,21 +270,41 @@ export const BillingReceiptModal: React.FC<BillingReceiptModalProps> = ({
           </div>
         </div>
 
-        <div className="p-3 bg-slate-100 border-t border-slate-200 flex gap-2 print:hidden">
+        <div className="p-3 bg-slate-100 border-t border-slate-200 space-y-2 print:hidden">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={sharingPdf}
+              onClick={() => {
+                setSharingPdf(true);
+                void shareOrDownloadTicketPdf({
+                  companyConfig,
+                  doc,
+                  order: linkedOrder
+                })
+                  .catch(() => {})
+                  .finally(() => setSharingPdf(false));
+              }}
+              className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{sharingPdf ? 'Generando...' : 'Compartir PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerDocumentPrint(`Comprobante_${doc.fullNumber}`)}
+              className="px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span>Imprimir 80mm</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+            className="w-full py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
           >
             Cerrar
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Imprimir 80mm</span>
           </button>
         </div>
       </div>

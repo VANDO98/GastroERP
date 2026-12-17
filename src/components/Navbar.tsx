@@ -223,7 +223,9 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
         {
           id: 'sales-history',
           label: 'Historial de Ventas & Caja Z',
-          desc: 'Auditoría de tickets, COGS y arqueo de turno',
+          desc: canSeeFoodCost
+            ? 'Auditoría de tickets, COGS y arqueo de turno'
+            : 'Historial de ventas, comprobantes y arqueo de turno',
           icon: <SodaIcon name="coin" size={16} />
         },
         {
@@ -268,6 +270,33 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       items: col.items.filter(item => canAccessTab(userRole, item.id))
     }))
     .filter(col => col.items.length > 0);
+
+  const visibleColsCount = menuColumns.length;
+  const megaMenuMaxWidthClass =
+    visibleColsCount <= 1
+      ? 'max-w-lg'
+      : visibleColsCount === 2
+      ? 'max-w-2xl'
+      : visibleColsCount === 3
+      ? 'max-w-4xl'
+      : visibleColsCount === 4
+      ? 'max-w-5xl'
+      : visibleColsCount === 5
+      ? 'max-w-6xl'
+      : 'max-w-7xl';
+
+  const megaMenuGridColsClass =
+    visibleColsCount <= 1
+      ? 'grid-cols-1'
+      : visibleColsCount === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : visibleColsCount === 3
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+      : visibleColsCount === 4
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+      : visibleColsCount === 5
+      ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
+      : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6';
 
   // Identificar el nombre y descripción del módulo actual
   const currentTabTitle = (() => {
@@ -565,7 +594,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       {/* MEGA MENÚ DESPLEGABLE CON MÓDULOS AISLADOS (TRES RAYITAS ≡) */}
       {isMegaMenuOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 flex items-center justify-center p-2 sm:p-6">
-          <div className={`w-full max-w-7xl max-h-[calc(100vh-1rem)] sm:max-h-[calc(100vh-3rem)] rounded-3xl border shadow-2xl overflow-hidden flex flex-col ${
+          <div className={`w-full ${megaMenuMaxWidthClass} max-h-[calc(100vh-1rem)] sm:max-h-[calc(100vh-3rem)] rounded-3xl border shadow-2xl overflow-hidden flex flex-col ${
             isLight ? 'bg-white border-slate-300 text-slate-800' : 'bg-slate-900 border-slate-800 text-slate-100'
           }`}>
             {/* Header del Mega Menú */}
@@ -607,7 +636,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
             </div>
 
             {/* Grid de Columnas (Módulos Aislados) */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 sm:gap-5">
+            <div className={`flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 grid ${megaMenuGridColsClass} gap-4 sm:gap-5`}>
               {menuColumns.map((col, cIdx) => (
                 <div
                   key={cIdx}

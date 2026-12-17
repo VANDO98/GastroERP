@@ -468,3 +468,73 @@ html.theme-paper ::-webkit-scrollbar-thumb {
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.5) rgba(15, 23, 42, 0.4);
 }
+
+/* =========================================================
+   Aislamiento limpio de impresión (tickets 80mm y PDF móvil)
+   ========================================================= */
+#gastro-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 6mm;
+  }
+
+  html,
+  body,
+  html.theme-paper,
+  html.theme-paper body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+  }
+
+  body::before {
+    display: none !important;
+  }
+
+  #root {
+    display: none !important;
+  }
+
+  #gastro-print-root {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  #gastro-print-root .gastro-print-ticket {
+    width: 80mm !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 4mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  #gastro-print-root .gastro-print-pdf-page {
+    width: auto !important;
+    max-width: 100% !important;
+    max-height: 94vh !important;
+    height: auto !important;
+    object-fit: contain !important;
+    display: block !important;
+    margin: 0 auto 4mm auto !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .print\:hidden {
+    display: none !important;
+  }
+}
