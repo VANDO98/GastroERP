@@ -5,6 +5,7 @@ import { recordAuditEvent } from '../security/auditLogger.js';
 import { updateFiscalHighwater } from '../security/backupService.js';
 import { decryptSecret } from '../security/vaultService.js';
 import { BillingError } from './BillingOrchestrator.js';
+import { normalizeSunatUnitCode } from './sunatUnits.js';
 import { parseFiscalFeatureFlags } from './types.js';
 
 export interface DispatchGuideInput {
@@ -124,8 +125,8 @@ export function buildDispatchPrefillFromDocument(db: Database.Database, document
   if (doc.doc_type !== '01' && doc.doc_type !== '03') {
     throw new BillingError('Solo puedes generar Guía de Remisión desde una Boleta (03) o Factura (01).', 400);
   }
-  if (doc.status === 'VOIDED_NC' || doc.status === 'REJECTED') {
-    throw new BillingError('No se puede emitir Guía de Remisión para un comprobante anulado o rechazado.', 400);
+  if (doc.status === 'VOIDED_NC' || doc.status === 'VOID_PENDING' || doc.status === 'REJECTED') {
+    throw new BillingError('No se puede emitir Guía de Remisión para un comprobante anulado, en anulación o rechazado.', 400);
   }
 
   const fiscalCfg = db
@@ -253,7 +254,7 @@ export function buildApiSunatDispatchBody(
     items: input.items.map((it, idx) => ({
       codigo_interno: String(it.code || `ITEM-${idx + 1}`).trim(),
       descripcion: String(it.description || 'Mercadería').trim().slice(0, 250),
-      unidad_de_medida: String(it.unitCode || 'NIU').trim(),
+      unidad_de_medida: normalizeSunatUnitCode(it.unitCode, { defaultWhenEmpty: true }),
       cantidad: Number(it.quantity) > 0 ? Number(it.quantity) : 1
     }))
   };
@@ -317,6 +318,9 @@ export async function emitDispatchGuide(params: {
   }
   if (!Array.isArray(input.items) || input.items.length === 0) {
     throw new BillingError('Debes incluir al menos un bien o insumo a trasladar.', 400);
+  }
+  for (const it of input.items) {
+    normalizeSunatUnitCode(it.unitCode, { defaultWhenEmpty: true });
   }
   if (input.transportMode === '02' && (!input.driver?.docNumber || !input.driver?.licenseNumber || !input.vehiclePlate)) {
     throw new BillingError('Transporte privado requiere DNI, licencia de conducir y placa del vehículo.', 400);

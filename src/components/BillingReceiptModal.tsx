@@ -55,6 +55,8 @@ export function getSunatStatusLabel(
       return { label: 'Observado por SUNAT', tone: 'amber' };
     case 'REJECTED':
       return { label: 'Rechazado por SUNAT', tone: 'rose' };
+    case 'VOID_PENDING':
+      return { label: 'Anulación en Proceso (SUNAT)', tone: 'amber' };
     case 'VOIDED_NC': {
       const desc = (sunatDescription || '').toLowerCase();
       const isDirectVoid =

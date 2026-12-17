@@ -608,6 +608,7 @@ export function createFiscalAdminRouter(io: Server) {
             const highwaterCorrelative = highwater[String(row.series).toUpperCase()] ?? 0;
             let probedLastIssued: number | null = null;
             let probeStatus = 'SKIPPED_LOCAL';
+            let probeError: string | undefined;
 
             const docName = docTypeToApiSunatName(row.doc_type);
             if (cfg?.provider_code === 'APISUNAT' && plainToken && docName) {
@@ -632,6 +633,14 @@ export function createFiscalAdminRouter(io: Server) {
                   if (!resp.ok) {
                     if (resp.status === 401 || resp.status === 403) {
                       probeStatus = 'AUTH_ERROR';
+                      probeError = `HTTP ${resp.status}: Token o credenciales APISUNAT inválidas.`;
+                    } else if (resp.status === 400 || resp.status === 422) {
+                      const errJson = (await resp.json().catch(() => ({}))) as any;
+                      const errMsg = String(errJson?.message || errJson?.error || '').trim();
+                      if (!/no se encuentra registrado|no existe/i.test(errMsg)) {
+                        probeStatus = 'VALIDATION_ERROR';
+                        probeError = errMsg || `Error de validación APISUNAT (HTTP ${resp.status}).`;
+                      }
                     }
                     break;
                   }
@@ -662,7 +671,8 @@ export function createFiscalAdminRouter(io: Server) {
               highwaterCorrelative,
               probedLastIssued,
               suggestedCorrelative,
-              probeStatus
+              probeStatus,
+              ...(probeError ? { probeError } : {})
             };
           })
         );

@@ -787,6 +787,7 @@ export const BillingModule: React.FC = () => {
               <option value="OBSERVED">Observado</option>
               <option value="REJECTED">Rechazado</option>
               <option value="LOCAL_ONLY">Interno (Canjeable)</option>
+              <option value="VOID_PENDING">Anulación en Proceso (SUNAT)</option>
               <option value="VOIDED_NC">Anulado (NC / Baja / Resumen)</option>
               <option value="CONVERTED">Canjeado a CPE</option>
             </select>
@@ -820,6 +821,7 @@ export const BillingModule: React.FC = () => {
                   const canVoid =
                     (doc.docType === '01' || doc.docType === '03' || doc.docType === '00') &&
                     doc.status !== 'VOIDED_NC' &&
+                    doc.status !== 'VOID_PENDING' &&
                     doc.status !== 'CONVERTED' &&
                     doc.status !== 'REJECTED';
 
@@ -981,6 +983,7 @@ export const BillingModule: React.FC = () => {
                           {featureFlags.enableDispatchGuides &&
                             (doc.docType === '01' || doc.docType === '03') &&
                             doc.status !== 'VOIDED_NC' &&
+                            doc.status !== 'VOID_PENDING' &&
                             doc.status !== 'REJECTED' && (
                               <button
                                 type="button"

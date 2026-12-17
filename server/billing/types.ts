@@ -7,8 +7,16 @@ export type ElectronicDocStatus =
   | 'ACCEPTED'
   | 'OBSERVED'
   | 'REJECTED'
+  | 'VOID_PENDING'
   | 'VOIDED_NC'
   | 'CONVERTED';
+
+export type BillingErrorKind =
+  | 'DUPLICATE_CORRELATIVE'
+  | 'SCHEMA_VALIDATION_L01'
+  | 'AUTH_ERROR'
+  | 'SUNAT_REJECTED'
+  | 'NETWORK_ERROR';
 
 export type BillingMode = 'INTERNAL_ONLY' | 'HYBRID' | 'STRICT_FISCAL';
 export type BillingProviderCode = 'NULL' | 'APISUNAT';
@@ -173,6 +181,9 @@ export interface ProviderEmitResult {
   cdrUrl?: string;
   retryable: boolean;
   errorMessage?: string;
+  errorKind?: BillingErrorKind;
+  rawRequestPayload?: Record<string, unknown>;
+  rawResponsePayload?: unknown;
 }
 
 export interface ProviderStatusResult {
@@ -185,6 +196,8 @@ export interface ProviderStatusResult {
   xmlUrl?: string;
   cdrUrl?: string;
   errorMessage?: string;
+  notRegistered?: boolean;
+  httpStatus?: number;
 }
 
 export interface ProviderContext {

@@ -17,11 +17,12 @@ import {
 import { buildDispatchPrefillFromDocument, emitDispatchGuide, listDispatchGuides } from '../billing/dispatchService.js';
 import { lookupCustomerDocument } from '../billing/padronService.js';
 import { fetchSbsExchangeRate, fetchSireReportWithReconciliation, lookupSunatDocument } from '../billing/sireService.js';
+import { InvalidSunatUnitError } from '../billing/sunatUnits.js';
 import { parseFiscalFeatureFlags } from '../billing/types.js';
 import { getClientIp } from './httpHelpers.js';
 
 function handleBillingError(res: express.Response, err: any) {
-  if (err instanceof BillingError) {
+  if (err instanceof BillingError || err instanceof InvalidSunatUnitError) {
     return res.status(err.status).json({ error: err.message, code: err.code });
   }
   return res.status(500).json({ error: err?.message || 'Error interno de facturación.' });

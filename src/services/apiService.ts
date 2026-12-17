@@ -430,6 +430,7 @@ export type ElectronicDocStatus =
   | 'ACCEPTED'
   | 'OBSERVED'
   | 'REJECTED'
+  | 'VOID_PENDING'
   | 'VOIDED_NC'
   | 'CONVERTED';
 

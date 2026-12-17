@@ -773,6 +773,15 @@ export function initDatabase() {
       db.prepare("ALTER TABLE fiscal_directory ADD COLUMN ubigeo TEXT NOT NULL DEFAULT ''").run();
     }
 
+    // Migración idempotente para electronic_documents (anulación pendiente y payload de depuración capa 01)
+    const edocCols = db.prepare('PRAGMA table_info(electronic_documents)').all() as Array<{ name: string }>;
+    if (!edocCols.some(c => c.name === 'void_reference_id')) {
+      db.prepare("ALTER TABLE electronic_documents ADD COLUMN void_reference_id TEXT NOT NULL DEFAULT ''").run();
+    }
+    if (!edocCols.some(c => c.name === 'debug_payload_json')) {
+      db.prepare("ALTER TABLE electronic_documents ADD COLUMN debug_payload_json TEXT NOT NULL DEFAULT ''").run();
+    }
+
     // Sembrar series estándar si no existen (idempotente para BD existentes)
     const insSeries = db.prepare(
       'INSERT OR IGNORE INTO document_series (id, doc_type, series, current_correlative, active) VALUES (?, ?, ?, 0, 1)'
