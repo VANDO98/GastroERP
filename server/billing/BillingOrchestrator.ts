@@ -137,7 +137,10 @@ function handleEmitPostEffects(params: {
   }
 
   let debugPayloadJson = '';
-  if (emitResult.errorKind === 'SCHEMA_VALIDATION_L01') {
+  if (
+    emitResult.errorKind === 'SCHEMA_VALIDATION_L01' ||
+    emitResult.rawRequestPayload !== undefined
+  ) {
     debugPayloadJson = JSON.stringify({
       request: emitResult.rawRequestPayload ?? null,
       response: emitResult.rawResponsePayload ?? null
@@ -1076,7 +1079,8 @@ export async function voidDocumentWithApproval(params: {
           // consulta de `resumen_diario` ni `comunicacion_baja`; por ello no se asume polling automático
           // sobre el resumen diario y el comprobante queda en `VOID_PENDING` hasta confirmación manual o verificación.
           nextOrigStatus = 'VOID_PENDING';
-          voidRefId = orig.doc_type === '01' ? 'direct_void:voided' : 'direct_void:daily_summary';
+          const baseRef = orig.doc_type === '01' ? 'direct_void:voided' : 'direct_void:daily_summary';
+          voidRefId = voidRes.voidTicket ? `${baseRef}:${voidRes.voidTicket}` : baseRef;
         } else {
           nextOrigStatus = 'VOIDED_NC';
         }

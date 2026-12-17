@@ -330,6 +330,20 @@ export function createFiscalAdminRouter(io: Server) {
             billingMode,
             providerCode,
             environment,
+            before: {
+              taxRegime: existing.tax_regime || 'GENERAL',
+              igvRate: Number(existing.igv_rate ?? 0.18),
+              billingMode: existing.billing_mode || 'INTERNAL_ONLY',
+              providerCode: existing.provider_code || 'NULL',
+              environment: existing.environment || 'SANDBOX'
+            },
+            after: {
+              taxRegime,
+              igvRate,
+              billingMode,
+              providerCode,
+              environment
+            },
             featureFlags: nextFlags,
             tokenChanged
           }

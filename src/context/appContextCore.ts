@@ -232,6 +232,7 @@ export interface AppContextType {
   isInitialLoading: boolean;
   syncError: string | null;
   saveError: string | null;
+  fiscalEnvironmentWarning: string | null;
   dismissSaveError: () => void;
   retrySync: () => void;
   authChecking: boolean;

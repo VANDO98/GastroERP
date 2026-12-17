@@ -177,7 +177,6 @@ export class ApiSunatAdapter implements IBillingProvider {
     requestBody.items = payload.totals.items.map(it => {
       const itemIgvStr =
         it.taxAffectation !== '10' || it.effectiveIgvRate <= 0.0001 ? '0' : igvPercentStr;
-      // TODO(sandbox-test-5): Verificar en Sandbox si ApiSunat exige 20/EXO o 10/IGV con porcentaje_igv="0" al emitir NC 01 sobre Boleta NRUS (0113).
       // En Nota de Crédito/Débito (que no lleva tipo_operacion=0113), si el emisor es NRUS (0% IGV)
       // APISUNAT rechaza tributo IGV con porcentaje_igv "0"; se usa afectación Exonerado (20 / EXO).
       const useNrusExoFallback =
@@ -355,7 +354,13 @@ export class ApiSunatAdapter implements IBillingProvider {
           sunatDescription: msg,
           retryable: false,
           errorKind: 'SUNAT_REJECTED',
-          errorMessage: msg
+          errorMessage: msg,
+          ...(resp.status === 422
+            ? {
+                rawRequestPayload: requestBody,
+                rawResponsePayload: json?.payload ?? json
+              }
+            : {})
         };
       }
 
@@ -540,6 +545,7 @@ export class ApiSunatAdapter implements IBillingProvider {
       }
       const data = json?.payload || json?.data || {};
       const cdrUrl = String(data?.cdr || '');
+      const voidTicket = String(data?.ticket || '').trim();
       const desc = String(json?.message || 'Anulación directa registrada en SUNAT.');
       return {
         status: mapApiSunatEstado(data?.estado, cdrUrl, desc),
@@ -549,7 +555,8 @@ export class ApiSunatAdapter implements IBillingProvider {
         pdfUrl: extractPdfUrl(data?.pdf),
         sunatResponseCode: '0',
         sunatDescription: desc,
-        retryable: false
+        retryable: false,
+        ...(voidTicket ? { voidTicket } : {})
       };
     } catch (err: any) {
       return {

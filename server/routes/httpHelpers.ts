@@ -9,6 +9,7 @@ import {
   type StaffRole
 } from '../auth/authService.js';
 import { recordAuditEvent } from '../security/auditLogger.js';
+import { normalizeRateLimitIp } from '../security/rateLimiter.js';
 
 export const DEMO_PINS = ['1234', '2222', '3333', '4444'];
 
@@ -21,10 +22,14 @@ export function isAuthRequired(): boolean {
 }
 
 export function isSecureRequest(req: express.Request): boolean {
+  const protoHeader = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
   return (
     process.env.HTTPS_ENABLED === 'true' ||
     req.secure === true ||
-    String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'
+    protoHeader === 'https'
   );
 }
 
@@ -41,7 +46,13 @@ export function extractRequestToken(req: express.Request): string {
 }
 
 export function getClientIp(req: express.Request): string {
-  return String(req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+  const trustProxyEnabled = Boolean(req.app?.get('trust proxy'));
+  const cfConnectingIp = trustProxyEnabled ? req.headers['cf-connecting-ip'] : undefined;
+  const rawCandidate =
+    typeof cfConnectingIp === 'string' && cfConnectingIp.trim()
+      ? cfConnectingIp
+      : req.ip || req.socket.remoteAddress || 'unknown';
+  return normalizeRateLimitIp(rawCandidate).slice(0, 64);
 }
 
 export function requireRoles(roles: StaffRole[]): express.RequestHandler {

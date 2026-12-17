@@ -184,6 +184,7 @@ export interface ProviderEmitResult {
   errorKind?: BillingErrorKind;
   rawRequestPayload?: Record<string, unknown>;
   rawResponsePayload?: unknown;
+  voidTicket?: string;
 }
 
 export interface ProviderStatusResult {

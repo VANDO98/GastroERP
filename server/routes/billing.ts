@@ -28,11 +28,24 @@ function handleBillingError(res: express.Response, err: any) {
   return res.status(500).json({ error: err?.message || 'Error interno de facturación.' });
 }
 
+export function evaluateFiscalEnvironmentWarning(cfg?: {
+  provider_code?: string;
+  environment?: string;
+} | null): string | null {
+  if (process.env.REQUIRE_PRODUCTION_BILLING !== 'true') return null;
+  const provider = String(cfg?.provider_code || 'NULL').trim().toUpperCase();
+  const env = String(cfg?.environment || 'SANDBOX').trim().toUpperCase();
+  if (provider === 'NULL' || env !== 'PRODUCTION') {
+    return `ALERTA DE PRODUCCIÓN: REQUIRE_PRODUCTION_BILLING=true, pero el sistema opera con proveedor ${provider} en entorno ${env}. Configura APISUNAT en PRODUCTION antes de atender clientes.`;
+  }
+  return null;
+}
+
 export function createBillingRouter(io: Server) {
   const router = express.Router();
 
-  // Parámetros fiscales seguros (sin secretos API) para el POS
-  router.get('/billing/pos-config', requirePermission('billing:emit_cpe'), (_req, res) => {
+  // Parámetros fiscales seguros (sin secretos API) para el POS y roles operativos
+  router.get('/billing/pos-config', requirePermission('pos:operate'), (_req, res) => {
     try {
       const db = getDb();
       const row = db
@@ -54,6 +67,7 @@ export function createBillingRouter(io: Server) {
         environment: row?.environment || 'SANDBOX',
         needsCorrelativeResync: Boolean(row?.needs_correlative_resync),
         featureFlags: parseFiscalFeatureFlags(row?.feature_flags),
+        fiscalEnvironmentWarning: evaluateFiscalEnvironmentWarning(row),
         activeDocTypes,
         activeSeries: activeSeries.map(s => ({
           docType: s.doc_type,

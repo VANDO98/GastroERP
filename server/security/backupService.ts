@@ -10,11 +10,36 @@ export interface BackupCreationResult {
   sizeBytes: number;
   createdAt: string;
   includesVaultKey: boolean;
+  externalPath?: string | null;
+  externalReplicated: boolean;
+  externalError?: string | null;
+}
+
+function pruneOldSqliteBackups(dir: string, prefix: string, maxRetention: number): void {
+  if (maxRetention <= 0) return;
+  try {
+    const matching = fs
+      .readdirSync(dir)
+      .filter(f => f.startsWith(`${prefix}_`) && f.endsWith('.sqlite'))
+      .map(name => ({
+        name,
+        fullPath: path.join(dir, name),
+        mtimeMs: fs.statSync(path.join(dir, name)).mtimeMs
+      }))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const obsolete of matching.slice(maxRetention)) {
+      fs.unlinkSync(obsolete.fullPath);
+    }
+  } catch {
+    // No interrumpir el respaldo si falla limpieza de retención
+  }
 }
 
 /**
  * Crea un respaldo cifrado en caliente mediante VACUUM INTO (sin bloquear lecturas/escrituras WAL).
- * Si `prefix` es 'auto_z' y `maxRetention` > 0, mantiene solo los últimos N respaldos automáticos.
+ * Si `BACKUP_EXTERNAL_DIR` está definido, replica únicamente el snapshot `.sqlite` (nunca `vault.key.json`)
+ * hacia esa ruta externa para separar datos cifrados de la clave de bóveda.
  */
 export function createEncryptedSqliteBackup(
   db: Database.Database,
@@ -44,23 +69,28 @@ export function createEncryptedSqliteBackup(
     fs.copyFileSync(vaultKeySrc, path.join(backupsDir, 'vault.key.json'));
   }
 
-  if (maxRetention > 0) {
-    try {
-      const matching = fs
-        .readdirSync(backupsDir)
-        .filter(f => f.startsWith(`${prefix}_`) && f.endsWith('.sqlite'))
-        .map(name => ({
-          name,
-          fullPath: path.join(backupsDir, name),
-          mtimeMs: fs.statSync(path.join(backupsDir, name)).mtimeMs
-        }))
-        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  pruneOldSqliteBackups(backupsDir, prefix, maxRetention);
 
-      for (const obsolete of matching.slice(maxRetention)) {
-        fs.unlinkSync(obsolete.fullPath);
+  // Replicación externa (solo .sqlite cifrado; nunca copiar vault.key.json junto al backup externo)
+  let externalPath: string | null = null;
+  let externalReplicated = false;
+  let externalError: string | null = null;
+  const externalDirRaw = String(process.env.BACKUP_EXTERNAL_DIR || '').trim();
+  if (externalDirRaw) {
+    try {
+      const externalDir = path.resolve(externalDirRaw);
+      if (externalDir === backupsDir) {
+        throw new Error('BACKUP_EXTERNAL_DIR no puede apuntar al mismo directorio local data/backups.');
       }
-    } catch {
-      // No interrumpir el respaldo si falla limpieza de retención
+      fs.mkdirSync(externalDir, { recursive: true });
+      const destFile = path.join(externalDir, fileName);
+      fs.copyFileSync(targetPath, destFile);
+      pruneOldSqliteBackups(externalDir, prefix, maxRetention);
+      externalPath = destFile;
+      externalReplicated = true;
+    } catch (err: any) {
+      externalError = err?.message || 'Error replicando respaldo externo';
+      console.error('[Backup] No se pudo replicar respaldo en BACKUP_EXTERNAL_DIR:', externalError);
     }
   }
 
@@ -70,7 +100,10 @@ export function createEncryptedSqliteBackup(
     targetPath,
     sizeBytes: stat.size,
     createdAt: now.toISOString(),
-    includesVaultKey
+    includesVaultKey,
+    externalPath,
+    externalReplicated,
+    externalError
   };
 }
 

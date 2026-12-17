@@ -7,6 +7,7 @@ import {
   clearRuntimeSecretsKey,
   getDataDir,
   getDatabasePath,
+  isCloudSyncedPath,
   isPlainSqliteFile,
   isVaultInitialized,
   saveVaultEnvelope,
@@ -36,6 +37,11 @@ export function openEncryptedDatabase(dekHex: string): void {
   }
 
   const targetDbPath = getDatabasePath();
+  if (isCloudSyncedPath(targetDbPath)) {
+    console.warn(
+      `⚠️  [SQLite/WAL] La base de datos activa está dentro de una carpeta sincronizada en vivo (${targetDbPath}). Configura GASTRO_DATA_DIR en una ruta local dedicada (ej. C:\\GastroERP\\data) para evitar bloqueos o corrupción del WAL.`
+    );
+  }
   fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
   const instance = new Database(targetDbPath);
   try {

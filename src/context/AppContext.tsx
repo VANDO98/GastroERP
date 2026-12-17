@@ -207,6 +207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [fiscalEnvironmentWarning, setFiscalEnvironmentWarning] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [authRequirePin, setAuthRequirePin] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -267,6 +268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 taxRegime: regime,
                 igvRate: regime === 'NRUS' ? 0 : Number(cfg.igvRate ?? 0.18)
               });
+              setFiscalEnvironmentWarning(cfg.fiscalEnvironmentWarning ?? null);
             }
           })
           .catch(() => {});
@@ -621,6 +623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             taxRegime: regime,
             igvRate: regime === 'NRUS' ? 0 : Number(cfg.igvRate ?? 0.18)
           });
+          setFiscalEnvironmentWarning(cfg.fiscalEnvironmentWarning ?? null);
         })
         .catch(() => {});
     };
@@ -2591,6 +2594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isInitialLoading,
         syncError,
         saveError,
+        fiscalEnvironmentWarning,
         dismissSaveError,
         retrySync,
         authChecking,

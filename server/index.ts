@@ -31,19 +31,47 @@ import {
 import {
   getDatabasePath,
   getVaultLockoutRemainingSeconds,
+  isCloudSyncedPath,
   isPlainSqliteFile,
   isVaultInitialized,
   rotateMasterPassword,
   unwrapVaultDek
 } from './security/vaultService.js';
+import { evaluateFiscalEnvironmentWarning } from './routes/billing.js';
 import { recordAuditEvent } from './security/auditLogger.js';
 import { isValidWsKdsDispatch, isValidWsOrderPayload } from './security/validators.js';
 import { startBillingQueueWorker } from './billing/BillingQueueWorker.js';
 
 dotenv.config();
 
+function resolveTrustProxy(raw: string | undefined): boolean | number | string {
+  const val = String(raw ?? '').trim();
+  if (!val) return 'loopback';
+  if (val === 'false' || val === '0') return false;
+  if (val === 'true') return 1;
+  if (/^\d+$/.test(val)) return Number(val);
+  return val;
+}
+
+function logFiscalEnvironmentCheck(): void {
+  if (!isDatabaseUnlocked()) return;
+  try {
+    const cfg = getDb()
+      .prepare("SELECT provider_code, environment FROM fiscal_config WHERE id = 'current'")
+      .get() as { provider_code?: string; environment?: string } | undefined;
+    const warning = evaluateFiscalEnvironmentWarning(cfg);
+    if (warning) {
+      console.error(`🚨 ${warning}`);
+    }
+  } catch {
+    // ignorar si fiscal_config aún no existe
+  }
+}
+
 const app = express();
 app.disable('x-powered-by');
+const trustProxySetting = resolveTrustProxy(process.env.TRUST_PROXY);
+app.set('trust proxy', trustProxySetting);
 const server = http.createServer(app);
 
 const allowedOriginsRaw = (process.env.ALLOWED_ORIGINS || '').trim();
@@ -176,6 +204,7 @@ app.post('/api/vault/setup', (req, res) => {
     const result = setupOrMigrateVaultDatabase(masterPassword);
     seedDatabaseIfEmpty();
     resetAuthSecretInMemory();
+    logFiscalEnvironmentCheck();
 
     recordAuditEvent(getDb(), {
       eventType: 'VAULT_SETUP',
@@ -217,6 +246,7 @@ app.post('/api/vault/unlock', (req, res) => {
     openEncryptedDatabase(dekHex);
     seedDatabaseIfEmpty();
     resetAuthSecretInMemory();
+    logFiscalEnvironmentCheck();
 
     recordAuditEvent(getDb(), {
       eventType: 'VAULT_UNLOCK',
@@ -254,7 +284,7 @@ app.post('/api/vault/lock', (req, res) => {
       if (!actor) {
         return res.status(401).json({ error: 'Debes iniciar sesión con PIN de Administrador para sellar la bóveda.' });
       }
-      if (actor.role !== 'admin') {
+      if (!['admin', 'master_tech'].includes(actor.role)) {
         recordAuditEvent(db, {
           eventType: 'ROLE_DENIED',
           actorId: actor.id,
@@ -264,7 +294,7 @@ app.post('/api/vault/lock', (req, res) => {
           targetId: '/api/vault/lock',
           outcome: 'DENIED'
         });
-        return res.status(403).json({ error: 'Solo Administrador puede sellar la bóveda.' });
+        return res.status(403).json({ error: 'Solo Administrador o Master Tech puede sellar la bóveda.' });
       }
     }
 
@@ -302,8 +332,8 @@ app.post('/api/vault/rotate-password', (req, res) => {
       const token = extractRequestToken(req);
       actor = token ? verifyActiveSessionToken(db, token) : null;
       if (!actor) return res.status(401).json({ error: 'Sesión requerida.' });
-      if (actor.role !== 'admin') {
-        return res.status(403).json({ error: 'Solo Administrador puede rotar la contraseña maestra.' });
+      if (!['admin', 'master_tech'].includes(actor.role)) {
+        return res.status(403).json({ error: 'Solo Administrador o Master Tech puede rotar la contraseña maestra.' });
       }
     }
 
@@ -408,7 +438,8 @@ app.use('/api', createApiRouter(io));
 // Servir frontend compilado (dist/) cuando existe, con fallback SPA para /movil y otras rutas GET
 const clientDistDir = path.resolve(process.cwd(), 'dist');
 const clientIndexHtml = path.join(clientDistDir, 'index.html');
-if (fs.existsSync(clientIndexHtml)) {
+const serveStaticDist = process.env.SERVE_STATIC !== 'false' && fs.existsSync(clientIndexHtml);
+if (serveStaticDist) {
   app.use(
     express.static(clientDistDir, {
       setHeaders: (res, filePath) => {
@@ -436,7 +467,7 @@ io.on('connection', (socket) => {
     if (!isDatabaseUnlocked()) return;
     if (isAuthRequired()) {
       const user = (socket.data as any).user;
-      if (!user || !['admin', 'caja', 'barra'].includes(user.role)) return;
+      if (!user || !['admin', 'master_tech', 'caja', 'barra'].includes(user.role)) return;
     }
     if (!isValidWsKdsDispatch(data)) return;
     io.emit('kds:item_dispatched', data);
@@ -446,7 +477,7 @@ io.on('connection', (socket) => {
     if (!isDatabaseUnlocked()) return;
     if (isAuthRequired()) {
       const user = (socket.data as any).user;
-      if (!user || !['admin', 'caja', 'mozo'].includes(user.role)) return;
+      if (!user || !['admin', 'master_tech', 'caja', 'mozo'].includes(user.role)) return;
     }
     if (!isValidWsOrderPayload(order)) return;
     io.emit('order:created', order);
@@ -467,9 +498,14 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 const PORT = Number(process.env.PORT || process.env.VITE_API_PORT || 3080);
 startBillingQueueWorker(io, 60_000);
 server.listen(PORT, '0.0.0.0', () => {
+  const dbLocation = getDatabasePath();
   console.log(`=======================================================`);
   console.log(`🔒 Servidor GastroERP Activo en Puerto: ${PORT}`);
   console.log(`🗄️  Estado de Bóveda: ${isVaultInitialized() ? 'INICIALIZADA (SELLADA hasta desbloqueo)' : 'PENDIENTE DE CONFIGURACIÓN / MIGRACIÓN'}`);
+  console.log(`🌐 Trust Proxy: ${String(trustProxySetting)} | Frontend dist/: ${serveStaticDist ? 'ACTIVO' : 'DESACTIVADO'}`);
   console.log(`📡 Sincronización en tiempo real vía WebSockets: OK`);
+  if (isCloudSyncedPath(dbLocation)) {
+    console.warn(`⚠️  ADVERTENCIA WAL: BD ubicada en carpeta sincronizada (${dbLocation}). Usa GASTRO_DATA_DIR local en producción.`);
+  }
   console.log(`=======================================================`);
 });

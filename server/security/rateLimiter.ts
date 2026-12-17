@@ -69,6 +69,12 @@ export function recordRateFailure(
   return { locked: false, retryAfterSeconds: 0, failures: entry.failures };
 }
 
+export function normalizeRateLimitIp(rawIp: string | undefined | null): string {
+  const first = String(rawIp || '').split(',')[0].trim();
+  if (!first) return 'unknown';
+  return first.startsWith('::ffff:') ? first.slice(7) : first;
+}
+
 export function resetRateLimit(key: string): void {
   store.delete(key);
 }

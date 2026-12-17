@@ -44,21 +44,33 @@ export interface AuditEventInput {
 }
 
 const SENSITIVE_KEY_RE = /pin|password|secret|token|dek|key|cookie|auth/i;
+const ALLOWED_NON_SENSITIVE_KEYS = new Set(['tokenChanged', 'hasToken', 'hasPadronToken']);
+
+function sanitizeValue(v: unknown, depth = 0): unknown {
+  if (typeof v === 'string') return v.slice(0, 240);
+  if (typeof v === 'number' || typeof v === 'boolean' || v === null) return v;
+  if (Array.isArray(v)) {
+    return depth >= 3 ? [] : v.slice(0, 20).map(item => sanitizeValue(item, depth + 1));
+  }
+  if (v && typeof v === 'object') {
+    if (depth >= 3) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [k, sub] of Object.entries(v as Record<string, unknown>)) {
+      if (!ALLOWED_NON_SENSITIVE_KEYS.has(k) && SENSITIVE_KEY_RE.test(k)) continue;
+      const sanitizedSub = sanitizeValue(sub, depth + 1);
+      if (sanitizedSub !== undefined) {
+        out[k] = sanitizedSub;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
 
 function sanitizeMetadata(meta?: Record<string, unknown>): string {
   if (!meta) return '{}';
-  const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(meta)) {
-    if (SENSITIVE_KEY_RE.test(k)) continue;
-    if (typeof v === 'string') {
-      clean[k] = v.slice(0, 240);
-    } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
-      clean[k] = v;
-    } else if (Array.isArray(v)) {
-      clean[k] = v.slice(0, 20);
-    }
-  }
-  return JSON.stringify(clean);
+  const cleaned = sanitizeValue(meta, 0);
+  return JSON.stringify(cleaned && typeof cleaned === 'object' ? cleaned : {});
 }
 
 export function recordAuditEvent(db: Database.Database, event: AuditEventInput): void {
