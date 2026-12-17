@@ -17,6 +17,15 @@ export class NullProvider implements IBillingProvider {
   readonly code = 'NULL' as const;
 
   async emitDocument(payload: StandardCpePayload, _ctx: ProviderContext): Promise<ProviderEmitResult> {
+    const isBoletaLike =
+      payload.docType === '03' ||
+      ((payload.docType === '07' || payload.docType === '08') &&
+        payload.relatedDocument?.docType === '03');
+    const isGenericCustomer =
+      isBoletaLike &&
+      (!payload.customer.docNumber ||
+        payload.customer.docType === '0' ||
+        payload.customer.docNumber === '00000000');
     const qrString = buildSunatQrString({
       ruc: payload.emitter.ruc,
       docType: payload.docType,
@@ -25,8 +34,8 @@ export class NullProvider implements IBillingProvider {
       igvAmount: payload.totals.igvAmount,
       totalAmount: payload.totals.totalAmount,
       issueDate: payload.issueDate,
-      customerDocType: payload.customer.docType,
-      customerDocNumber: payload.customer.docNumber,
+      customerDocType: isGenericCustomer ? '1' : payload.customer.docType,
+      customerDocNumber: isGenericCustomer ? '99999999' : payload.customer.docNumber,
       hashCode: 'LOCAL'
     });
 

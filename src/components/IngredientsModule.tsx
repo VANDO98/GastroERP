@@ -154,6 +154,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
   const [newMinStock] = useState<string>('2.0');
   const [newCost, setNewCost] = useState<string>('5.00');
   const [newIsTaxAffected, setNewIsTaxAffected] = useState<boolean>(false);
+  const [newDensityKgPerL, setNewDensityKgPerL] = useState<string>('');
+  const [newPackLabel, setNewPackLabel] = useState<string>('');
+  const [newPackFactor, setNewPackFactor] = useState<string>('');
 
   const startEdit = (ing: Ingredient) => {
     setEditingIngId(ing.id);
@@ -263,6 +266,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
     e.preventDefault();
     if (!newName.trim()) return;
 
+    const parsedDensity = parseFloat(newDensityKgPerL);
+    const parsedPackFactor = parseFloat(newPackFactor);
+
     addIngredient({
       code: newCode.trim() || `ART-${Math.floor(100 + Math.random() * 900)}`,
       name: newName.trim(),
@@ -274,6 +280,11 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
       minStock: parseFloat(newMinStock) || 0,
       costPerUnit: parseFloat(newCost) || 0,
       isTaxAffected: newIsTaxAffected,
+      densityKgPerL: Number.isFinite(parsedDensity) && parsedDensity > 0 ? parsedDensity : undefined,
+      purchasePresentation:
+        newPackLabel.trim() && Number.isFinite(parsedPackFactor) && parsedPackFactor > 0
+          ? { label: newPackLabel.trim(), baseUnitsPerPack: parsedPackFactor }
+          : undefined,
       lastUpdated: new Date().toISOString()
     });
 
@@ -281,6 +292,9 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
     setNewName('');
     setNewCode('');
     setNewIcon('');
+    setNewDensityKgPerL('');
+    setNewPackLabel('');
+    setNewPackFactor('');
   };
 
   const filteredIngredients = ingredients.filter(ing => {
@@ -837,7 +851,8 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                         setNewUnit('und');
                         setNewIsTaxAffected(true);
                       } else {
-                        setNewUnit('kg');
+                        const catObj = ingredientCategories.find(cat => cat.id === newCategory || cat.name === newCategory);
+                        setNewUnit(catObj?.defaultUnit || 'kg');
                         setNewIsTaxAffected(false);
                       }
                     }}
@@ -870,10 +885,17 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                       onChange={e => {
                         const c = e.target.value;
                         setNewCategory(c);
+                        const catObj = ingredientCategories.find(cat => cat.id === c || cat.name === c);
+                        if (catObj?.defaultUnit) {
+                          setNewUnit(catObj.defaultUnit);
+                        }
                         if (c === 'lacteos' || c === 'abarrotes' || c === 'jarabes_bases' || c === 'panaderia' || c === 'helados') {
                           setNewIsTaxAffected(true);
                         } else {
                           setNewIsTaxAffected(false);
+                        }
+                        if (c === 'helados' && !newDensityKgPerL) {
+                          setNewDensityKgPerL('0.63');
                         }
                       }}
                       className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-semibold focus:outline-none"
@@ -980,6 +1002,45 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
                   />
                 </div>
               </div>
+
+              {newItemType === 'insumo' && (
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1" title="Ej. 0.63 para helado artesanal (5 L ≈ 3.15 kg)">
+                      Densidad (kg/L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.63"
+                      value={newDensityKgPerL}
+                      onChange={e => setNewDensityKgPerL(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2 text-xs font-mono focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1">Pres. Compra</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. Balde 5 L"
+                      value={newPackLabel}
+                      onChange={e => setNewPackLabel(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2 text-xs focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1">Factor a {newUnit}</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="3.15"
+                      value={newPackFactor}
+                      onChange={e => setNewPackFactor(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2 text-xs font-mono focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="flex gap-2 pt-2">
                 <button

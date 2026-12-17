@@ -55,6 +55,8 @@ export function createReportsRouter(io: Server) {
           defaultSupplierId: meta.defaultSupplierId || undefined,
           abcClass: meta.abcClass || undefined,
           presentations: Array.isArray(meta.presentations) ? meta.presentations : undefined,
+          densityKgPerL: meta.densityKgPerL ?? null,
+          purchasePresentation: meta.purchasePresentation ?? null,
           costPerUnit: row.cost_per_unit,
           isTaxAffected: Boolean(row.is_tax_affected),
           batches: JSON.parse(row.batches || '[]'),

@@ -1,3 +1,4 @@
+import { normalizeSunatUnitCode } from '../sunatUnits.js';
 import { buildSunatQrString } from '../taxCalculator.js';
 import type {
   FiscalDocType,
@@ -183,7 +184,7 @@ export class ApiSunatAdapter implements IBillingProvider {
       const affectationCode = useNrusExoFallback ? '20' : it.taxAffectation || '10';
       const taxName = useNrusExoFallback ? 'EXO' : it.taxName || 'IGV';
       return {
-        unidad_de_medida: it.unitCode || 'NIU',
+        unidad_de_medida: normalizeSunatUnitCode(it.unitCode, { defaultWhenEmpty: true }),
         codigo_interno: it.code,
         descripcion: it.description,
         cantidad: String(it.quantity),
@@ -274,14 +275,21 @@ export class ApiSunatAdapter implements IBillingProvider {
       if (resp.status === 401 || resp.status === 403) {
         return {
           status: 'PENDING_SEND',
-          retryable: true,
-          errorMessage: 'Token o credenciales APISUNAT inválidas (HTTP 401/403).'
+          retryable: false,
+          errorKind: 'AUTH_ERROR',
+          errorMessage: 'Token o credenciales APISUNAT inválidas (HTTP 401/403). Renueva el token en Configuración Fiscal.'
         };
       }
 
       if (!resp.ok || json?.success === false) {
         const msg = formatValidationErrors(json, `Rechazo APISUNAT HTTP ${resp.status}`);
-        const isDuplicateMsg = /emitido anteriormente|ya existe|duplicado/i.test(msg);
+        const isDuplicateMsg = /fue emitido anteriormente|emitido anteriormente|ya existe|duplicado/i.test(msg);
+        const isSchemaValidationL01 =
+          /validaci[oó]n capa 01|json no estructurado correctamente/i.test(msg) ||
+          (resp.status === 400 &&
+            !isDuplicateMsg &&
+            Boolean(json?.payload && typeof json.payload === 'object' && !Array.isArray(json.payload)));
+
         if (isDuplicateMsg) {
           // Verificar estado real por si se trató de reenvío idempotente
           const st = await this.checkStatus(payload.docType, payload.series, payload.correlative, ctx);
@@ -302,20 +310,57 @@ export class ApiSunatAdapter implements IBillingProvider {
                 igvAmount: payload.totals.igvAmount,
                 totalAmount: payload.totals.totalAmount,
                 issueDate: payload.issueDate,
-                customerDocType: payload.customer.docType,
-                customerDocNumber: payload.customer.docNumber,
+                customerDocType: clienteTipoDoc,
+                customerDocNumber: clienteNumDoc,
                 hashCode: st.hashCode
               }),
               retryable: false
             };
           }
+          return {
+            status: 'REJECTED',
+            sunatResponseCode: String(json?.code || resp.status),
+            sunatDescription: msg,
+            retryable: false,
+            errorKind: 'DUPLICATE_CORRELATIVE',
+            errorMessage: msg
+          };
         }
+
+        if (isSchemaValidationL01) {
+          console.error(
+            '[ApiSunatAdapter][SCHEMA_VALIDATION_L01]',
+            JSON.stringify({
+              fullNumber: payload.fullNumber,
+              requestBody,
+              responsePayload: json?.payload ?? json
+            })
+          );
+          return {
+            status: 'REJECTED',
+            sunatResponseCode: String(json?.code || resp.status),
+            sunatDescription: msg,
+            retryable: false,
+            errorKind: 'SCHEMA_VALIDATION_L01',
+            errorMessage: msg,
+            rawRequestPayload: requestBody,
+            rawResponsePayload: json?.payload ?? json
+          };
+        }
+
         return {
           status: 'REJECTED',
           sunatResponseCode: String(json?.code || resp.status),
           sunatDescription: msg,
           retryable: false,
-          errorMessage: msg
+          errorKind: 'SUNAT_REJECTED',
+          errorMessage: msg,
+          ...(resp.status === 422
+            ? {
+                rawRequestPayload: requestBody,
+                rawResponsePayload: json?.payload ?? json
+              }
+            : {})
         };
       }
 
@@ -334,8 +379,8 @@ export class ApiSunatAdapter implements IBillingProvider {
           igvAmount: payload.totals.igvAmount,
           totalAmount: payload.totals.totalAmount,
           issueDate: payload.issueDate,
-          customerDocType: payload.customer.docType,
-          customerDocNumber: payload.customer.docNumber,
+          customerDocType: clienteTipoDoc,
+          customerDocNumber: clienteNumDoc,
           hashCode
         });
 
@@ -358,6 +403,7 @@ export class ApiSunatAdapter implements IBillingProvider {
       return {
         status: 'PENDING_SEND',
         retryable: true,
+        errorKind: 'NETWORK_ERROR',
         errorMessage: `Error de red / timeout al contactar APISUNAT: ${err?.message || 'sin conexión'}`
       };
     }
@@ -390,9 +436,19 @@ export class ApiSunatAdapter implements IBillingProvider {
       });
       const json = (await resp.json().catch(() => ({}))) as any;
       if (!resp.ok || !json?.success) {
+        const msg = String(json?.message || json?.error || `Estado no disponible (HTTP ${resp.status})`);
+        if (resp.status === 400 && /no se encuentra registrado|no existe/i.test(msg)) {
+          return {
+            found: false,
+            notRegistered: true,
+            httpStatus: 400,
+            errorMessage: msg
+          };
+        }
         return {
           found: false,
-          errorMessage: json?.message || `Estado no disponible (HTTP ${resp.status})`
+          httpStatus: resp.status,
+          errorMessage: msg
         };
       }
       const data = json?.payload || json?.data || {};
@@ -469,17 +525,27 @@ export class ApiSunatAdapter implements IBillingProvider {
         signal: AbortSignal.timeout(6000)
       });
       const json = (await resp.json().catch(() => ({}))) as any;
+      if (resp.status === 401 || resp.status === 403) {
+        return {
+          status: 'PENDING_SEND',
+          retryable: false,
+          errorKind: 'AUTH_ERROR',
+          errorMessage: 'Token o credenciales APISUNAT inválidas (HTTP 401/403). Renueva el token en Configuración Fiscal.'
+        };
+      }
       if (!resp.ok || json?.success === false) {
         const msg = formatValidationErrors(json, `Error en anulación directa APISUNAT (HTTP ${resp.status})`);
         return {
           status: resp.status >= 500 || resp.status === 429 ? 'PENDING_SEND' : 'REJECTED',
           retryable: resp.status >= 500 || resp.status === 429,
+          errorKind: resp.status >= 500 || resp.status === 429 ? 'NETWORK_ERROR' : 'SUNAT_REJECTED',
           errorMessage: msg,
           sunatDescription: msg
         };
       }
       const data = json?.payload || json?.data || {};
       const cdrUrl = String(data?.cdr || '');
+      const voidTicket = String(data?.ticket || '').trim();
       const desc = String(json?.message || 'Anulación directa registrada en SUNAT.');
       return {
         status: mapApiSunatEstado(data?.estado, cdrUrl, desc),
@@ -489,12 +555,14 @@ export class ApiSunatAdapter implements IBillingProvider {
         pdfUrl: extractPdfUrl(data?.pdf),
         sunatResponseCode: '0',
         sunatDescription: desc,
-        retryable: false
+        retryable: false,
+        ...(voidTicket ? { voidTicket } : {})
       };
     } catch (err: any) {
       return {
         status: 'PENDING_SEND',
         retryable: true,
+        errorKind: 'NETWORK_ERROR',
         errorMessage: `Error de red al enviar baja a APISUNAT: ${err?.message || 'timeout'}`
       };
     }

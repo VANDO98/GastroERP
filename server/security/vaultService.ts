@@ -7,9 +7,19 @@ import { checkRateLimit, recordRateFailure, resetRateLimit } from './rateLimiter
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 } as const;
+export interface ScryptParams {
+  N: number;
+  r: number;
+  p: number;
+}
+
+const SCRYPT_PARAMS: ScryptParams = { N: 16384, r: 8, p: 1 };
 const VAULT_RATE_KEY = 'vault:unlock';
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function isCloudSyncedPath(targetPath: string): boolean {
+  return /onedrive|dropbox|google\s*drive|icloud/i.test(String(targetPath || ''));
+}
 
 export interface VaultKeySlot {
   saltHex: string;
@@ -102,7 +112,7 @@ function normalizeRecoveryCode(code: string): string {
   return code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-function wrapDekWithSecret(dekBuf: Buffer, secret: string, kdfParams = SCRYPT_PARAMS): VaultKeySlot {
+function wrapDekWithSecret(dekBuf: Buffer, secret: string, kdfParams: ScryptParams = SCRYPT_PARAMS): VaultKeySlot {
   const salt = crypto.randomBytes(16);
   const kek = crypto.scryptSync(secret, salt, 32, kdfParams);
   const iv = crypto.randomBytes(12);
@@ -117,7 +127,7 @@ function wrapDekWithSecret(dekBuf: Buffer, secret: string, kdfParams = SCRYPT_PA
   };
 }
 
-function unwrapSlot(slot: VaultKeySlot, secret: string, kdfParams = SCRYPT_PARAMS): Buffer {
+function unwrapSlot(slot: VaultKeySlot, secret: string, kdfParams: ScryptParams = SCRYPT_PARAMS): Buffer {
   const salt = Buffer.from(slot.saltHex, 'hex');
   const iv = Buffer.from(slot.ivHex, 'hex');
   const authTag = Buffer.from(slot.authTagHex, 'hex');

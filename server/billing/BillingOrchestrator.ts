@@ -65,6 +65,7 @@ export interface MappedElectronicDoc {
   retryCount: number;
   nextRetryAt: string | null;
   lastError: string;
+  voidReferenceId: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -99,12 +100,79 @@ export function mapElectronicDocRow(r: any): MappedElectronicDoc {
     retryCount: Number(r.retry_count || 0),
     nextRetryAt: r.next_retry_at || null,
     lastError: r.last_error || '',
+    voidReferenceId: r.void_reference_id || '',
     createdAt: r.created_at,
     updatedAt: r.updated_at
   };
 }
 
 const BACKOFF_MINUTES = [1, 2, 5, 15, 30, 60, 120, 240];
+export const STATUS_CHECK_BACKOFF_MINUTES = [2, 5, 15, 60];
+
+function handleEmitPostEffects(params: {
+  db: Database.Database;
+  io?: Server;
+  documentId: string;
+  series: string;
+  correlative: number;
+  fullNumber: string;
+  emitResult: {
+    status: ElectronicDocStatus;
+    retryable: boolean;
+    errorKind?: string;
+    errorMessage?: string;
+    rawRequestPayload?: Record<string, unknown>;
+    rawResponsePayload?: unknown;
+  };
+  retryCountForBackoff: number;
+}): { nextRetryAt: string | null; debugPayloadJson: string } {
+  const { db, io, documentId, series, correlative, fullNumber, emitResult, retryCountForBackoff } = params;
+
+  let nextRetryAt: string | null = null;
+  if (emitResult.status === 'PENDING_SEND' && emitResult.retryable) {
+    if (retryCountForBackoff < BACKOFF_MINUTES.length) {
+      const delayMin = BACKOFF_MINUTES[Math.min(retryCountForBackoff, BACKOFF_MINUTES.length - 1)];
+      nextRetryAt = new Date(Date.now() + delayMin * 60_000).toISOString();
+    }
+  } else if (emitResult.status === 'SENT_PSE') {
+    nextRetryAt = new Date(Date.now() + STATUS_CHECK_BACKOFF_MINUTES[0] * 60_000).toISOString();
+  }
+
+  let debugPayloadJson = '';
+  if (
+    emitResult.errorKind === 'SCHEMA_VALIDATION_L01' ||
+    emitResult.rawRequestPayload !== undefined
+  ) {
+    debugPayloadJson = JSON.stringify({
+      request: emitResult.rawRequestPayload ?? null,
+      response: emitResult.rawResponsePayload ?? null
+    });
+  }
+
+  if (emitResult.errorKind === 'AUTH_ERROR') {
+    io?.emit('billing:auth-error', {
+      documentId,
+      fullNumber,
+      errorMessage: emitResult.errorMessage || 'Token o credenciales APISUNAT inválidas (HTTP 401/403).'
+    });
+  }
+
+  if (emitResult.errorKind === 'DUPLICATE_CORRELATIVE') {
+    db.prepare(
+      "UPDATE fiscal_config SET needs_correlative_resync = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 'current'"
+    ).run();
+    io?.emit('billing:correlative-conflict', {
+      documentId,
+      series,
+      correlative,
+      fullNumber,
+      errorMessage: emitResult.errorMessage || 'Correlativo emitido anteriormente en APISUNAT.'
+    });
+    io?.emit('fiscal:updated');
+  }
+
+  return { nextRetryAt, debugPayloadJson };
+}
 
 function getProviderInstance(code: BillingProviderCode): IBillingProvider {
   if (code === 'APISUNAT') return new ApiSunatAdapter();
@@ -164,6 +232,11 @@ function normalizeCustomer(docType: FiscalDocType, rawCustomer?: Partial<Custome
   }
 
   if (docType === '03' && totalAmount >= 700) {
+    if (docNum === '99999999' || docNum === '00000000') {
+      throw new BillingError(
+        'Boletas desde S/ 700.00 requieren un DNI, RUC o documento extranjero real (no se permite 99999999 ni 00000000).'
+      );
+    }
     const isForeignDoc = ['4', '7', 'B', 'F'].includes(rawCustomer?.docType || '');
     const validForeign = isForeignDoc && /^[A-Za-z0-9-]{6,15}$/.test(docNum);
     if (!validForeign && !/^\d{8}$/.test(docNum) && !/^\d{11}$/.test(docNum)) {
@@ -337,9 +410,9 @@ function insertAndSendCpeDocument(params: {
     const billingMode = (cfg.billing_mode || 'INTERNAL_ONLY') as BillingMode;
     const taxRegime = (cfg.tax_regime || 'GENERAL') as TaxRegime;
 
-    if ((docType === '01' || docType === '08') && taxRegime === 'NRUS' && docType === '01') {
+    if ((docType === '01' || docType === '08') && taxRegime === 'NRUS') {
       throw new BillingError(
-        'El régimen Nuevo RUS (NRUS) solo permite emitir Boletas de Venta (03) o Notas de Venta (00).',
+        'El régimen Nuevo RUS (NRUS) no permite emitir Facturas (01) ni Notas de Débito (08); solo Boletas de Venta (03), Notas de Crédito (07) o Notas de Venta (00).',
         400
       );
     }
@@ -364,6 +437,26 @@ function insertAndSendCpeDocument(params: {
         'El modo fiscal estricto (STRICT_FISCAL) prohíbe emitir Notas de Venta internas. Selecciona Boleta o Factura.',
         400
       );
+    }
+
+    if (docType === '00' && cfg.environment === 'PRODUCTION' && billingMode !== 'INTERNAL_ONLY') {
+      let allowedInternalRoles: string[] = ['admin', 'master_tech'];
+      if (cfg.allow_internal_ticket_roles) {
+        try {
+          const parsed = JSON.parse(String(cfg.allow_internal_ticket_roles));
+          if (Array.isArray(parsed)) {
+            allowedInternalRoles = parsed.map((r: unknown) => String(r).trim().toLowerCase());
+          }
+        } catch {
+          allowedInternalRoles = ['admin', 'master_tech'];
+        }
+      }
+      if (!actor?.role || !allowedInternalRoles.includes(actor.role)) {
+        throw new BillingError(
+          'Tu rol no está autorizado para emitir Notas de Venta internas (00) en producción. Emite Boleta (03) o solicita autorización.',
+          403
+        );
+      }
     }
 
     const { items: rawItems, discountAmount } = resolveItemsFromSaleOrInput(
@@ -423,6 +516,13 @@ function insertAndSendCpeDocument(params: {
       initialStatus = effectiveProvider === 'NULL' ? 'LOCAL_ONLY' : 'PENDING_SEND';
       docId = `edoc-${docType}-${seriesCode.toLowerCase()}-${correlative}-${Date.now().toString().slice(-5)}`;
 
+      const qrCustIsGenericBoleta =
+        (docType === '03' ||
+          ((docType === '07' || docType === '08') && relatedDocument?.docType === '03')) &&
+        (!customer.docNumber || customer.docType === '0' || customer.docNumber === '00000000');
+      const qrCustomerDocType = qrCustIsGenericBoleta ? '1' : customer.docType;
+      const qrCustomerDocNumber = qrCustIsGenericBoleta ? '99999999' : customer.docNumber;
+
       const initialQr = buildSunatQrString({
         ruc: cfg.ruc || '00000000000',
         docType,
@@ -431,8 +531,8 @@ function insertAndSendCpeDocument(params: {
         igvAmount: totals.igvAmount,
         totalAmount: totals.totalAmount,
         issueDate,
-        customerDocType: customer.docType,
-        customerDocNumber: customer.docNumber,
+        customerDocType: qrCustomerDocType,
+        customerDocNumber: qrCustomerDocNumber,
         hashCode: ''
       });
 
@@ -518,11 +618,16 @@ function insertAndSendCpeDocument(params: {
     const adapter = getProviderInstance(effectiveProvider);
     const ctx = effectiveProvider === 'NULL' ? { apiUrl: '', apiToken: '', environment: 'SANDBOX' as const } : buildProviderContext(cfg);
     const emitResult = await adapter.emitDocument(payload, ctx);
-
-    const nextRetryAt =
-      emitResult.status === 'PENDING_SEND'
-        ? new Date(Date.now() + BACKOFF_MINUTES[0] * 60_000).toISOString()
-        : null;
+    const { nextRetryAt, debugPayloadJson } = handleEmitPostEffects({
+      db,
+      io,
+      documentId: docId,
+      series: seriesCode,
+      correlative,
+      fullNumber,
+      emitResult,
+      retryCountForBackoff: 0
+    });
 
     db.prepare(`
       UPDATE electronic_documents
@@ -536,6 +641,7 @@ function insertAndSendCpeDocument(params: {
           cdr_url = ?,
           last_error = ?,
           next_retry_at = ?,
+          debug_payload_json = COALESCE(NULLIF(?, ''), debug_payload_json),
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
@@ -549,6 +655,7 @@ function insertAndSendCpeDocument(params: {
       emitResult.cdrUrl || '',
       emitResult.errorMessage || '',
       nextRetryAt,
+      debugPayloadJson,
       docId
     );
 
@@ -565,6 +672,7 @@ function insertAndSendCpeDocument(params: {
         docType,
         fullNumber,
         status: emitResult.status,
+        errorKind: emitResult.errorKind || null,
         totalAmount: totals.totalAmount,
         igvRate: totals.igvRate
       }
@@ -621,7 +729,7 @@ export async function issuePartialCreditNoteWithApproval(params: {
   if (orig.doc_type !== '01' && orig.doc_type !== '03') {
     throw new BillingError('Solo se puede emitir Nota de Crédito parcial sobre Boletas o Facturas.', 400);
   }
-  if (orig.status === 'VOIDED_NC' || orig.status === 'REJECTED') {
+  if (orig.status === 'VOIDED_NC' || orig.status === 'VOID_PENDING' || orig.status === 'REJECTED') {
     throw new BillingError(`El comprobante ${orig.full_number} en estado ${orig.status} no admite Nota de Crédito.`, 409);
   }
   if (!Array.isArray(items) || items.length === 0) {
@@ -916,7 +1024,12 @@ export async function voidDocumentWithApproval(params: {
   if (!orig) {
     throw new BillingError('Comprobante a anular no encontrado.', 404);
   }
-  if (orig.status === 'VOIDED_NC' || orig.status === 'CONVERTED' || orig.status === 'REJECTED') {
+  if (
+    orig.status === 'VOIDED_NC' ||
+    orig.status === 'VOID_PENDING' ||
+    orig.status === 'CONVERTED' ||
+    orig.status === 'REJECTED'
+  ) {
     throw new BillingError(`El comprobante ${orig.full_number} en estado ${orig.status} no admite anulación.`, 409);
   }
   if (orig.doc_type === '07') {
@@ -936,6 +1049,8 @@ export async function voidDocumentWithApproval(params: {
   let extraVoidCdr = '';
   let extraVoidXml = '';
   let extraVoidPdf = '';
+  let nextOrigStatus: ElectronicDocStatus = 'VOIDED_NC';
+  let voidRefId = '';
 
   if (orig.doc_type === '01' || orig.doc_type === '03') {
     if (voidChannel === 'direct_void') {
@@ -969,8 +1084,34 @@ export async function voidDocumentWithApproval(params: {
           },
           ctx
         );
+        if (voidRes.errorKind === 'AUTH_ERROR') {
+          io?.emit('billing:auth-error', {
+            documentId: orig.id,
+            fullNumber: orig.full_number,
+            errorMessage: voidRes.errorMessage || 'Credenciales APISUNAT inválidas (HTTP 401/403).'
+          });
+          throw new BillingError(voidRes.errorMessage || 'Token o credenciales APISUNAT inválidas.', 401);
+        }
         if (voidRes.status === 'REJECTED') {
           throw new BillingError(voidRes.errorMessage || 'APISUNAT rechazó la anulación directa.', 400);
+        }
+        if (voidRes.status === 'PENDING_SEND') {
+          throw new BillingError(
+            voidRes.errorMessage ||
+              'No se pudo registrar la baja directa en APISUNAT (error de red/timeout). El comprobante sigue vigente.',
+            503
+          );
+        }
+        if (voidRes.status === 'SENT_PSE') {
+          // NOTA APISUNAT v3: La documentación de `POST /api/v3/status` solo lista comprobantes
+          // (`factura`, `boleta`, `nota_credito`, `nota_debito`, `guia_remision_remitente`) y NO documenta
+          // consulta de `resumen_diario` ni `comunicacion_baja`; por ello no se asume polling automático
+          // sobre el resumen diario y el comprobante queda en `VOID_PENDING` hasta confirmación manual o verificación.
+          nextOrigStatus = 'VOID_PENDING';
+          const baseRef = orig.doc_type === '01' ? 'direct_void:voided' : 'direct_void:daily_summary';
+          voidRefId = voidRes.voidTicket ? `${baseRef}:${voidRes.voidTicket}` : baseRef;
+        } else {
+          nextOrigStatus = 'VOIDED_NC';
         }
         extraVoidDesc = voidRes.sunatDescription || 'Anulación directa registrada.';
         extraVoidCdr = voidRes.cdrUrl || '';
@@ -1001,19 +1142,36 @@ export async function voidDocumentWithApproval(params: {
         ip,
         auditEventType: 'CPE_VOIDED_NC'
       });
+
+      if (creditNote.status === 'REJECTED') {
+        throw new BillingError(
+          creditNote.lastError ||
+            creditNote.sunatDescription ||
+            `SUNAT rechazó la Nota de Crédito ${creditNote.fullNumber}; el comprobante ${orig.full_number} no fue anulado.`,
+          400
+        );
+      }
+      if (creditNote.status === 'PENDING_SEND' || creditNote.status === 'SENT_PSE') {
+        nextOrigStatus = 'VOID_PENDING';
+        voidRefId = creditNote.id;
+      } else {
+        nextOrigStatus = 'VOIDED_NC';
+        voidRefId = creditNote.id;
+      }
     }
   }
 
   db.prepare(
     `UPDATE electronic_documents
-     SET status = 'VOIDED_NC',
+     SET status = ?,
+         void_reference_id = ?,
          sunat_description = COALESCE(NULLIF(?, ''), sunat_description),
          cdr_url = COALESCE(NULLIF(?, ''), cdr_url),
          xml_url = COALESCE(NULLIF(?, ''), xml_url),
          pdf_url = COALESCE(NULLIF(?, ''), pdf_url),
          updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`
-  ).run(extraVoidDesc, extraVoidCdr, extraVoidXml, extraVoidPdf, orig.id);
+  ).run(nextOrigStatus, voidRefId, extraVoidDesc, extraVoidCdr, extraVoidXml, extraVoidPdf, orig.id);
   const voidedDocument = mapElectronicDocRow(
     db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(orig.id)
   );
@@ -1029,6 +1187,8 @@ export async function voidDocumentWithApproval(params: {
     outcome: 'OK',
     metadata: {
       fullNumber: orig.full_number,
+      resultingStatus: nextOrigStatus,
+      voidReferenceId: voidRefId || null,
       voidMode,
       voidChannel,
       reasonCode,
@@ -1038,8 +1198,9 @@ export async function voidDocumentWithApproval(params: {
   });
 
   // Si es cambio de comprobante / error de datos ('reissue_only'), emitir automáticamente el reemplazo
+  // solo si la anulación quedó confirmada (VOIDED_NC) para evitar duplicidad mientras está VOID_PENDING.
   let reissuedDocument: MappedElectronicDoc | null = null;
-  if (voidMode === 'reissue_only' && reissueTarget) {
+  if (voidMode === 'reissue_only' && reissueTarget && nextOrigStatus === 'VOIDED_NC') {
     reissuedDocument = await insertAndSendCpeDocument({
       db,
       io,
@@ -1061,6 +1222,37 @@ export async function voidDocumentWithApproval(params: {
     reissuedDocument,
     approver
   };
+}
+
+function syncParentVoidPendingStatus(
+  db: Database.Database,
+  io: Server | undefined,
+  childDoc: { id: string; doc_type: string; parent_document_id?: string | null },
+  finalStatus: ElectronicDocStatus
+): void {
+  if (childDoc.doc_type !== '07' || !childDoc.parent_document_id) return;
+  const parent = db
+    .prepare("SELECT id, status, void_reference_id FROM electronic_documents WHERE id = ? AND status = 'VOID_PENDING'")
+    .get(childDoc.parent_document_id) as { id: string; status: string; void_reference_id?: string } | undefined;
+  if (!parent) return;
+  if (parent.void_reference_id && parent.void_reference_id !== childDoc.id) return;
+
+  if (finalStatus === 'ACCEPTED' || finalStatus === 'OBSERVED') {
+    db.prepare(
+      "UPDATE electronic_documents SET status = 'VOIDED_NC', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'VOID_PENDING'"
+    ).run(parent.id);
+  } else if (finalStatus === 'REJECTED') {
+    db.prepare(
+      "UPDATE electronic_documents SET status = 'ACCEPTED', void_reference_id = '', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'VOID_PENDING'"
+    ).run(parent.id);
+  } else {
+    return;
+  }
+
+  const updatedParent = mapElectronicDocRow(
+    db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(parent.id)
+  );
+  io?.emit('billing:document-updated', updatedParent);
 }
 
 export async function retryOrSyncDocument(params: {
@@ -1085,6 +1277,12 @@ export async function retryOrSyncDocument(params: {
   // 1. Chequeo idempotente previo en APISUNAT para evitar duplicidad si sí llegó antes de cortarse internet
   const statusRes = await adapter.checkStatus(doc.doc_type, doc.series, Number(doc.correlative), ctx);
   if (statusRes.found && statusRes.status) {
+    const syncIsBoletaLike =
+      doc.doc_type === '03' ||
+      ((doc.doc_type === '07' || doc.doc_type === '08') && String(doc.series || '').startsWith('B'));
+    const syncIsGeneric =
+      syncIsBoletaLike &&
+      (!doc.customer_doc_number || doc.customer_doc_type === '0' || doc.customer_doc_number === '00000000');
     const updatedQr =
       doc.qr_string ||
       buildSunatQrString({
@@ -1095,10 +1293,34 @@ export async function retryOrSyncDocument(params: {
         igvAmount: Number(doc.igv_amount),
         totalAmount: Number(doc.total_amount),
         issueDate: doc.issue_date,
-        customerDocType: doc.customer_doc_type,
-        customerDocNumber: doc.customer_doc_number,
+        customerDocType: syncIsGeneric ? '1' : doc.customer_doc_type,
+        customerDocNumber: syncIsGeneric ? '99999999' : doc.customer_doc_number,
         hashCode: statusRes.hashCode
       });
+
+    let nextRetryCount = Number(doc.retry_count || 0);
+    let nextRetryAt: string | null = null;
+    let lastError = '';
+
+    if (statusRes.status === 'SENT_PSE') {
+      nextRetryCount += 1;
+      if (nextRetryCount < STATUS_CHECK_BACKOFF_MINUTES.length) {
+        const delayMin = STATUS_CHECK_BACKOFF_MINUTES[nextRetryCount];
+        nextRetryAt = new Date(Date.now() + delayMin * 60_000).toISOString();
+      } else {
+        nextRetryAt = null;
+        lastError =
+          'Tope de consultas /api/v3/status alcanzado: el comprobante sigue PENDIENTE en SUNAT. Requiere revisión manual.';
+        io?.emit('billing:status-check-exhausted', {
+          documentId: doc.id,
+          fullNumber: doc.full_number,
+          retryCount: nextRetryCount
+        });
+      }
+    } else if (statusRes.status === 'REJECTED') {
+      lastError = statusRes.sunatDescription || 'Comprobante rechazado por SUNAT.';
+    }
+
     db.prepare(`
       UPDATE electronic_documents
       SET status = ?,
@@ -1109,8 +1331,9 @@ export async function retryOrSyncDocument(params: {
           pdf_url = COALESCE(NULLIF(?, ''), pdf_url),
           xml_url = COALESCE(NULLIF(?, ''), xml_url),
           cdr_url = COALESCE(NULLIF(?, ''), cdr_url),
-          last_error = '',
-          next_retry_at = NULL,
+          retry_count = ?,
+          last_error = ?,
+          next_retry_at = ?,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
@@ -1122,8 +1345,43 @@ export async function retryOrSyncDocument(params: {
       statusRes.pdfUrl || '',
       statusRes.xmlUrl || '',
       statusRes.cdrUrl || '',
+      nextRetryCount,
+      lastError,
+      nextRetryAt,
       doc.id
     );
+    syncParentVoidPendingStatus(db, io, doc, statusRes.status);
+    const updated = mapElectronicDocRow(db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(doc.id));
+    io?.emit('billing:document-updated', updated);
+    return updated;
+  }
+
+  // Reconciliación de SENT_PSE cuando /api/v3/status responde 400 ("no se encuentra registrado") o fallo transitorio:
+  // nunca reemitir automáticamente; aplicar backoff progresivo y detenerse al alcanzar el tope.
+  if (!forceResend && doc.status === 'SENT_PSE') {
+    const nextRetryCount = Number(doc.retry_count || 0) + 1;
+    let nextRetryAt: string | null = null;
+    let lastError = statusRes.errorMessage || 'No se pudo confirmar estado en /api/v3/status.';
+    if (nextRetryCount < STATUS_CHECK_BACKOFF_MINUTES.length) {
+      const delayMin = STATUS_CHECK_BACKOFF_MINUTES[nextRetryCount];
+      nextRetryAt = new Date(Date.now() + delayMin * 60_000).toISOString();
+    } else {
+      lastError = `Tope de consultas /api/v3/status alcanzado (${lastError}). Requiere revisión manual.`;
+      io?.emit('billing:status-check-exhausted', {
+        documentId: doc.id,
+        fullNumber: doc.full_number,
+        retryCount: nextRetryCount,
+        notRegistered: Boolean(statusRes.notRegistered)
+      });
+    }
+    db.prepare(`
+      UPDATE electronic_documents
+      SET retry_count = ?,
+          next_retry_at = ?,
+          last_error = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(nextRetryCount, nextRetryAt, lastError, doc.id);
     const updated = mapElectronicDocRow(db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(doc.id));
     io?.emit('billing:document-updated', updated);
     return updated;
@@ -1186,11 +1444,16 @@ export async function retryOrSyncDocument(params: {
 
   const emitRes = await adapter.emitDocument(payload, ctx);
   const nextRetryCount = Number(doc.retry_count || 0) + 1;
-  const backoffMin = BACKOFF_MINUTES[Math.min(nextRetryCount, BACKOFF_MINUTES.length - 1)];
-  const nextRetryAt =
-    emitRes.status === 'PENDING_SEND' && nextRetryCount < BACKOFF_MINUTES.length
-      ? new Date(Date.now() + backoffMin * 60_000).toISOString()
-      : null;
+  const { nextRetryAt, debugPayloadJson } = handleEmitPostEffects({
+    db,
+    io,
+    documentId: doc.id,
+    series: doc.series,
+    correlative: Number(doc.correlative),
+    fullNumber: doc.full_number,
+    emitResult: emitRes,
+    retryCountForBackoff: nextRetryCount
+  });
 
   db.prepare(`
     UPDATE electronic_documents
@@ -1205,6 +1468,7 @@ export async function retryOrSyncDocument(params: {
         retry_count = ?,
         next_retry_at = ?,
         last_error = ?,
+        debug_payload_json = COALESCE(NULLIF(?, ''), debug_payload_json),
         updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `).run(
@@ -1219,8 +1483,82 @@ export async function retryOrSyncDocument(params: {
     nextRetryCount,
     nextRetryAt,
     emitRes.errorMessage || '',
+    debugPayloadJson,
     doc.id
   );
+
+  syncParentVoidPendingStatus(db, io, doc, emitRes.status);
+  const updated = mapElectronicDocRow(db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(doc.id));
+  io?.emit('billing:document-updated', updated);
+  return updated;
+}
+
+/**
+ * Resolución manual por Admin / Master Tech para comprobantes en `VOID_PENDING`
+ * originados por baja directa (`direct_void:daily_summary` o `direct_void:voided`) tras verificar el ticket.
+ */
+export function resolveVoidPendingDocument(params: {
+  db: Database.Database;
+  io?: Server;
+  documentId: string;
+  resolution: 'confirm_void' | 'revert_accepted';
+  reason?: string;
+  actor?: AuthUserPayload;
+  ip?: string;
+}): MappedElectronicDoc {
+  const { db, io, documentId, resolution, reason, actor, ip } = params;
+  const doc = db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(documentId) as any;
+  if (!doc) {
+    throw new BillingError('Comprobante no encontrado.', 404);
+  }
+  if (doc.status !== 'VOID_PENDING') {
+    throw new BillingError(`El comprobante ${doc.full_number} no está en estado VOID_PENDING (estado actual: ${doc.status}).`, 409);
+  }
+  const voidRef = String(doc.void_reference_id || '');
+  if (!voidRef.startsWith('direct_void:')) {
+    throw new BillingError(
+      'Este comprobante está vinculado a una Nota de Crédito electrónica; reconcilia la NC desde /api/v3/status.',
+      400
+    );
+  }
+
+  const cleanReason = String(reason || '').trim().slice(0, 240);
+  if (resolution === 'confirm_void') {
+    const desc = cleanReason || 'Baja directa confirmada manualmente tras verificación de ticket SUNAT.';
+    db.prepare(
+      `UPDATE electronic_documents
+       SET status = 'VOIDED_NC',
+           sunat_description = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'VOID_PENDING'`
+    ).run(desc, doc.id);
+  } else {
+    const desc = cleanReason || 'Baja directa revertida manualmente: comprobante continúa vigente (Aceptado).';
+    db.prepare(
+      `UPDATE electronic_documents
+       SET status = 'ACCEPTED',
+           void_reference_id = '',
+           sunat_description = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'VOID_PENDING'`
+    ).run(desc, doc.id);
+  }
+
+  recordAuditEvent(db, {
+    eventType: 'CPE_VOID_RESOLVED_MANUAL',
+    actorId: actor?.id,
+    actorName: actor?.name,
+    actorRole: actor?.role,
+    ip,
+    targetId: doc.id,
+    outcome: 'OK',
+    metadata: {
+      fullNumber: doc.full_number,
+      resolution,
+      prevVoidReferenceId: voidRef,
+      reason: cleanReason || null
+    }
+  });
 
   const updated = mapElectronicDocRow(db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(doc.id));
   io?.emit('billing:document-updated', updated);

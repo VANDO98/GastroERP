@@ -59,6 +59,8 @@ export interface Ingredient {
   defaultSupplierId?: string;
   abcClass?: 'A' | 'B' | 'C';
   presentations?: IngredientPresentation[];
+  densityKgPerL?: number | null;
+  purchasePresentation?: { label: string; baseUnitsPerPack: number } | null;
   costPerUnit: number; // Costo promedio ponderado dinámico actual
   isTaxAffected: boolean; // true = 18% IGV (lácteos, descartables, etc.), false = Inafecto (frutas frescas)
   batches: InventoryBatch[]; // Lotes FIFO activos

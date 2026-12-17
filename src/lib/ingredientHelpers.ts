@@ -11,6 +11,7 @@ import type {
   PurchaseRecord,
   Supplier
 } from '../types';
+import { convertRecipeUnitToIngredientUnit } from './fifoEngine';
 import type { FoodCostCupData, FoodCostLayer } from './colorfigures/figures';
 
 export interface EffectiveParamResult {
@@ -266,7 +267,14 @@ export function isSubrecipeProduct(
 export function calculateBomItemsCost(bomItems: BomItem[], ingredients: Ingredient[]): number {
   return bomItems.reduce((acc, bom) => {
     const ing = ingredients.find(i => i.id === bom.ingredientId);
-    return acc + (ing ? ing.costPerUnit * bom.quantity : 0);
+    if (!ing) return acc;
+    const convertedQty = convertRecipeUnitToIngredientUnit(
+      bom.quantity,
+      bom.unit,
+      ing.unit,
+      ing.densityKgPerL
+    );
+    return acc + ing.costPerUnit * convertedQty;
   }, 0);
 }
 
@@ -285,13 +293,21 @@ export function calculateFlavorSlotProjectedCost(
   } else {
     allowed = ingredients.filter(i => i.category === 'helados');
   }
-  const avg =
-    allowed.length > 0
-      ? allowed.reduce((sum, ing) => sum + ing.costPerUnit, 0) / allowed.length
-      : slot.unit === 'und'
-      ? 0.5
-      : 11.0;
-  return Number((avg * slot.quantity).toFixed(2));
+  if (allowed.length > 0) {
+    const avgCost =
+      allowed.reduce((sum, ing) => {
+        const convertedQty = convertRecipeUnitToIngredientUnit(
+          slot.quantity,
+          slot.unit,
+          ing.unit,
+          ing.densityKgPerL
+        );
+        return sum + ing.costPerUnit * convertedQty;
+      }, 0) / allowed.length;
+    return Number(avgCost.toFixed(2));
+  }
+  const fallbackUnitPrice = slot.unit === 'und' ? 0.5 : 11.0;
+  return Number((fallbackUnitPrice * slot.quantity).toFixed(2));
 }
 
 /**

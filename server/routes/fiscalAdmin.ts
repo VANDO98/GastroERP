@@ -19,6 +19,28 @@ const ALLOWED_ENVIRONMENTS = ['SANDBOX', 'PRODUCTION'] as const;
 const ALLOWED_DOC_TYPES = ['00', '01', '03', '07', '08', '09'] as const;
 const ALLOWED_TAX_REGIMES = ['GENERAL', 'MYPE_RESTAURANTE', 'NRUS'] as const;
 const ALLOWED_PADRON_PROVIDERS = ['LOCAL_ONLY', 'APIS_NET_PE', 'APIPERU_DEV'] as const;
+const ALLOWED_INTERNAL_TICKET_ROLES = ['master_tech', 'admin', 'caja', 'mozo', 'barra'] as const;
+
+function parseAllowedInternalTicketRoles(raw: unknown): string[] {
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      list = null;
+    }
+  }
+  if (!Array.isArray(list)) {
+    return ['admin', 'master_tech'];
+  }
+  return Array.from(
+    new Set(
+      list
+        .map(r => String(r || '').trim().toLowerCase())
+        .filter(r => (ALLOWED_INTERNAL_TICKET_ROLES as readonly string[]).includes(r))
+    )
+  );
+}
 
 function igvRateForTaxRegime(regime: string): number {
   if (regime === 'MYPE_RESTAURANTE') return 0.105;
@@ -95,6 +117,8 @@ function mapFiscalRow(row: any) {
     needsCorrelativeResync: Boolean(row.needs_correlative_resync),
     isLockedByMaster: Boolean(row.is_locked_by_master),
     featureFlags: parseFiscalFeatureFlags(row.feature_flags),
+    allowInternalTicketRoles: parseAllowedInternalTicketRoles(row.allow_internal_ticket_roles),
+    nrusCategory: Number(row.nrus_category) === 2 ? 2 : 1,
     updatedAt: row.updated_at || null
   };
 }
@@ -245,6 +269,15 @@ export function createFiscalAdminRouter(io: Server) {
           nextEncryptedPadronToken = encryptSecret(body.padronToken.trim());
         }
 
+        const nextInternalTicketRoles =
+          body.allowInternalTicketRoles !== undefined
+            ? parseAllowedInternalTicketRoles(body.allowInternalTicketRoles)
+            : parseAllowedInternalTicketRoles(existing.allow_internal_ticket_roles);
+
+        const rawNrusCategory =
+          body.nrusCategory !== undefined ? Number(body.nrusCategory) : Number(existing.nrus_category ?? 1);
+        const nrusCategory = rawNrusCategory === 2 ? 2 : 1;
+
         const compRow = db.prepare("SELECT data FROM company_config WHERE id = 'current'").get() as
           | { data: string }
           | undefined;
@@ -287,6 +320,8 @@ export function createFiscalAdminRouter(io: Server) {
                 feature_flags = ?,
                 padron_provider = ?,
                 padron_token_encrypted = ?,
+                allow_internal_ticket_roles = ?,
+                nrus_category = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = 'current'
           `).run(
@@ -304,7 +339,9 @@ export function createFiscalAdminRouter(io: Server) {
             environment,
             JSON.stringify(nextFlags),
             padronProvider,
-            nextEncryptedPadronToken
+            nextEncryptedPadronToken,
+            JSON.stringify(nextInternalTicketRoles),
+            nrusCategory
           );
 
           db.prepare("INSERT OR REPLACE INTO company_config (id, data, updated_at) VALUES ('current', ?, CURRENT_TIMESTAMP)").run(
@@ -330,6 +367,20 @@ export function createFiscalAdminRouter(io: Server) {
             billingMode,
             providerCode,
             environment,
+            before: {
+              taxRegime: existing.tax_regime || 'GENERAL',
+              igvRate: Number(existing.igv_rate ?? 0.18),
+              billingMode: existing.billing_mode || 'INTERNAL_ONLY',
+              providerCode: existing.provider_code || 'NULL',
+              environment: existing.environment || 'SANDBOX'
+            },
+            after: {
+              taxRegime,
+              igvRate,
+              billingMode,
+              providerCode,
+              environment
+            },
             featureFlags: nextFlags,
             tokenChanged
           }
@@ -608,6 +659,7 @@ export function createFiscalAdminRouter(io: Server) {
             const highwaterCorrelative = highwater[String(row.series).toUpperCase()] ?? 0;
             let probedLastIssued: number | null = null;
             let probeStatus = 'SKIPPED_LOCAL';
+            let probeError: string | undefined;
 
             const docName = docTypeToApiSunatName(row.doc_type);
             if (cfg?.provider_code === 'APISUNAT' && plainToken && docName) {
@@ -632,6 +684,14 @@ export function createFiscalAdminRouter(io: Server) {
                   if (!resp.ok) {
                     if (resp.status === 401 || resp.status === 403) {
                       probeStatus = 'AUTH_ERROR';
+                      probeError = `HTTP ${resp.status}: Token o credenciales APISUNAT inválidas.`;
+                    } else if (resp.status === 400 || resp.status === 422) {
+                      const errJson = (await resp.json().catch(() => ({}))) as any;
+                      const errMsg = String(errJson?.message || errJson?.error || '').trim();
+                      if (!/no se encuentra registrado|no existe/i.test(errMsg)) {
+                        probeStatus = 'VALIDATION_ERROR';
+                        probeError = errMsg || `Error de validación APISUNAT (HTTP ${resp.status}).`;
+                      }
                     }
                     break;
                   }
@@ -662,7 +722,8 @@ export function createFiscalAdminRouter(io: Server) {
               highwaterCorrelative,
               probedLastIssued,
               suggestedCorrelative,
-              probeStatus
+              probeStatus,
+              ...(probeError ? { probeError } : {})
             };
           })
         );

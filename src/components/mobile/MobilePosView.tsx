@@ -52,6 +52,7 @@ import {
 import { ColorFigure } from '../ui/ColorFigure';
 import type { CupSizesData, SodaTableData } from '../../lib/colorfigures/figures';
 import { buildCupSizeOptions, getEffectiveBomMultiplier, getServingEmoji } from '../../lib/servingHelpers';
+import { convertRecipeUnitToIngredientUnit } from '../../lib/fifoEngine';
 
 type MobilePosStep = 'tables' | 'menu' | 'comanda';
 
@@ -145,6 +146,7 @@ export const MobilePosView: React.FC = () => {
   }, [canCheckout]);
 
   const [step, setStep] = useState<MobilePosStep>('tables');
+  const [quickTakeoutTableId, setQuickTakeoutTableId] = useState<string | null>(null);
   const [zoneFilter, setZoneFilter] = useState<'all' | 'salon' | 'terraza' | 'barra' | 'llevar'>('all');
   const [catalogSearch, setCatalogSearch] = useState<string>('');
   const [showMode86, setShowMode86] = useState<boolean>(false);
@@ -276,11 +278,19 @@ export const MobilePosView: React.FC = () => {
     });
   };
 
-  const getFlavorInfo = (ingredientId: string, requiredQuantity: number = 0.001) => {
+  const getFlavorInfo = (ingredientId: string, requiredQuantity: number = 0.001, requiredUnit?: string) => {
     const ing = ingredients.find(i => i.id === ingredientId);
     const cat = ing?.category
       ? ingredientCategories.find(c => c.id === ing.category || c.name === ing.category)
       : null;
+    const reqInIngUnit = ing
+      ? convertRecipeUnitToIngredientUnit(
+          requiredQuantity,
+          requiredUnit || ing.unit,
+          ing.unit,
+          ing.densityKgPerL
+        )
+      : requiredQuantity;
     return {
       ing,
       id: ingredientId,
@@ -288,7 +298,7 @@ export const MobilePosView: React.FC = () => {
       emoji: ing?.icon || cat?.icon || '📦',
       stock: ing?.stock || 0,
       unit: ing?.unit || 'und',
-      isAvailable: (ing?.stock || 0) >= Math.max(requiredQuantity, 0.001)
+      isAvailable: (ing?.stock || 0) >= Math.max(reqInIngUnit, 0.001)
     };
   };
 
@@ -974,13 +984,16 @@ export const MobilePosView: React.FC = () => {
               onClick={() => {
                 if (!isCashOpen) return;
                 const tid = addTakeoutTable();
+                setQuickTakeoutTableId(canCheckout ? tid : null);
                 setActiveTableId(tid);
                 setStep('menu');
               }}
-              className="h-12 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-black text-sm flex items-center justify-center gap-2 shadow-md active:scale-95"
+              className={`h-12 rounded-xl disabled:opacity-40 text-white font-black text-sm flex items-center justify-center gap-2 shadow-md active:scale-95 ${
+                canCheckout ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-cyan-600 hover:bg-cyan-500'
+              }`}
             >
-              <Plus className="w-5 h-5" />
-              <span>Para Llevar</span>
+              {canCheckout ? <Sparkles className="w-4 h-4" /> : <Plus className="w-5 h-5" />}
+              <span>{canCheckout ? 'Venta Rápida' : 'Para Llevar'}</span>
             </button>
           </div>
         </div>
@@ -1000,7 +1013,13 @@ export const MobilePosView: React.FC = () => {
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => setStep('tables')}
+                onClick={() => {
+                  if (quickTakeoutTableId && activeTable.tableId === quickTakeoutTableId && activeTable.items.length === 0) {
+                    removeTakeoutTable(quickTakeoutTableId);
+                  }
+                  setQuickTakeoutTableId(null);
+                  setStep('tables');
+                }}
                 aria-label="Volver al Salón de Mesas"
                 className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 ${
                   isLight ? 'bg-slate-100 border-slate-300 text-slate-800' : 'bg-slate-800 border-slate-700 text-white'
@@ -1326,13 +1345,13 @@ export const MobilePosView: React.FC = () => {
             )}
           </div>
 
-          {/* Barra flotante Ver Comanda */}
+          {/* Barra flotante Ver Comanda / Cobrar en 1 paso */}
           {activeTable.items.length > 0 && (
-            <div className="absolute bottom-3 left-3 right-3 z-20">
+            <div className="absolute bottom-3 left-3 right-3 z-20 flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setStep('comanda')}
-                className="w-full h-14 px-4 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-black shadow-2xl shadow-orange-600/40 flex items-center justify-between active:scale-[0.99] transition-all"
+                className="flex-1 h-14 px-4 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-black shadow-2xl shadow-orange-600/40 flex items-center justify-between active:scale-[0.99] transition-all"
               >
                 <div className="flex items-center gap-2.5">
                   <span className="w-7 h-7 rounded-full bg-white text-orange-600 text-sm font-black flex items-center justify-center">
@@ -1344,6 +1363,16 @@ export const MobilePosView: React.FC = () => {
                   S/ {activeTable.total.toFixed(2)} →
                 </span>
               </button>
+              {canCheckout && isCashOpen && (
+                <button
+                  type="button"
+                  onClick={() => setShowPayMethodSheet(true)}
+                  className="h-14 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-2xl shadow-emerald-600/40 flex items-center gap-1.5 shrink-0 active:scale-95 transition-all"
+                >
+                  <Banknote className="w-5 h-5" />
+                  <span>Cobrar</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1730,7 +1759,7 @@ export const MobilePosView: React.FC = () => {
                     </p>
                     <div className="grid grid-cols-2 gap-2">
                       {allowedIds.map(ingId => {
-                        const info = getFlavorInfo(ingId, slot.quantity);
+                        const info = getFlavorInfo(ingId, slot.quantity, slot.unit);
                         const selected = selectedIngId === ingId;
                         return (
                           <button
@@ -2194,6 +2223,7 @@ export const MobilePosView: React.FC = () => {
         autoDisposablesCharge={autoDisposablesCharge}
         isLight={isLight}
         fiscalConfig={posFiscalConfig}
+        currentUserRole={currentUser?.role}
         onConfirm={(method, options, openReceiptAfter, fiscalSelection) => {
           const isPartialSplit = Boolean(
             options.splitItemIds &&
@@ -2341,6 +2371,10 @@ export const MobilePosView: React.FC = () => {
           const hadOrder = Boolean(ticketModalState?.order);
           setTicketModalState(null);
           if (hadOrder && activeTable.items.length === 0) {
+            if (quickTakeoutTableId && activeTable.tableId === quickTakeoutTableId) {
+              removeTakeoutTable(quickTakeoutTableId);
+              setQuickTakeoutTableId(null);
+            }
             setStep('tables');
           }
         }}
@@ -2350,6 +2384,7 @@ export const MobilePosView: React.FC = () => {
         autoDisposablesCharge={autoDisposablesCharge}
         electronicDoc={ticketModalState?.electronicDoc || null}
         igvRate={posFiscalConfig?.igvRate ?? 0.18}
+        taxRegime={posFiscalConfig?.taxRegime}
       />
     </div>
   );

@@ -23,7 +23,9 @@ import {
   type BillingPrepaymentDto,
   type ElectronicDocumentDto,
   type FiscalCustomerPayload,
-  type PosFiscalConfigDto
+  type LoginStaffOption,
+  type PosFiscalConfigDto,
+  type TaxRegime
 } from '../services/apiService';
 import { generateQrDataUrl } from '../lib/qrSvg';
 import { triggerDocumentPrint } from '../lib/deviceMode';
@@ -52,6 +54,7 @@ export interface CheckoutModalProps {
   autoDisposablesCharge: number;
   isLight: boolean;
   fiscalConfig?: PosFiscalConfigDto | null;
+  currentUserRole?: LoginStaffOption['role'];
   onConfirm: (
     method: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto',
     options: CheckoutOptions,
@@ -68,6 +71,7 @@ export const PosCheckoutModal: React.FC<CheckoutModalProps> = ({
   autoDisposablesCharge,
   isLight,
   fiscalConfig,
+  currentUserRole,
   onConfirm
 }) => {
   const [method, setMethod] = useState<'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto'>(initialMethod);
@@ -115,6 +119,12 @@ export const PosCheckoutModal: React.FC<CheckoutModalProps> = ({
   const taxRegime = fiscalConfig?.taxRegime || 'GENERAL';
   const flags = fiscalConfig?.featureFlags;
   const isNrus = taxRegime === 'NRUS';
+  const isProduction = fiscalConfig?.environment === 'PRODUCTION';
+  const allowedInternalRoles = fiscalConfig?.allowInternalTicketRoles || ['admin', 'master_tech'];
+  const canEmitInternalTicket =
+    billingMode === 'INTERNAL_ONLY' ||
+    (billingMode !== 'STRICT_FISCAL' &&
+      (!isProduction || !currentUserRole || allowedInternalRoles.includes(currentUserRole)));
   const igvRate = fiscalConfig?.igvRate ?? 0.18;
   const igvLabel = formatIgvRateLabel(igvRate);
   const needsResync = Boolean(fiscalConfig?.needsCorrelativeResync);
@@ -138,7 +148,9 @@ export const PosCheckoutModal: React.FC<CheckoutModalProps> = ({
     setMixYape('');
     setMixTarjeta('');
     const defaultDoc: '00' | '01' | '03' =
-      billingMode === 'STRICT_FISCAL' && !needsResync ? '03' : '00';
+      (billingMode === 'STRICT_FISCAL' || (isProduction && billingMode !== 'INTERNAL_ONLY') || !canEmitInternalTicket) && !needsResync
+        ? '03'
+        : '00';
     setSelectedDocType(defaultDoc);
     setCustDocType(defaultDoc === '03' ? '1' : '0');
     setCustDocNumber('');
@@ -750,7 +762,7 @@ export const PosCheckoutModal: React.FC<CheckoutModalProps> = ({
             )}
 
             <div className="grid grid-cols-3 gap-1.5">
-              {billingMode !== 'STRICT_FISCAL' && (
+              {canEmitInternalTicket && (
                 <button
                   type="button"
                   onClick={() => setSelectedDocType('00')}
@@ -1450,6 +1462,7 @@ export interface TicketModalProps {
   autoDisposablesCharge?: number;
   electronicDoc?: ElectronicDocumentDto | null;
   igvRate?: number;
+  taxRegime?: TaxRegime;
 }
 
 export const PosTicketModal: React.FC<TicketModalProps> = ({
@@ -1460,7 +1473,8 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
   tablePreview,
   autoDisposablesCharge = 0,
   electronicDoc = null,
-  igvRate = 0.18
+  igvRate = 0.18,
+  taxRegime
 }) => {
   const [sharingPdf, setSharingPdf] = useState(false);
 
@@ -1469,14 +1483,17 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
   const isPreBill = !order && Boolean(tablePreview);
   const items = order ? order.items : tablePreview?.items || [];
   const total = electronicDoc ? electronicDoc.totalAmount : order ? order.total : tablePreview?.total || 0;
-  const activeIgvRate = electronicDoc ? electronicDoc.igvRate : igvRate;
+  const activeIgvRate = electronicDoc ? electronicDoc.igvRate : order?.igvRate ?? igvRate;
+  const isNrus = activeIgvRate <= 0.0001 || order?.taxRegime === 'NRUS' || taxRegime === 'NRUS';
   const igvLabel = formatIgvRateLabel(activeIgvRate);
   const subtotal = electronicDoc
     ? electronicDoc.taxableAmount
+    : isNrus
+    ? Number(total.toFixed(2))
     : order
     ? Number((order.total / (1 + activeIgvRate)).toFixed(2))
     : Number((total / (1 + activeIgvRate)).toFixed(2));
-  const tax = electronicDoc ? electronicDoc.igvAmount : Number((total - subtotal).toFixed(2));
+  const tax = electronicDoc ? electronicDoc.igvAmount : isNrus ? 0 : Number((total - subtotal).toFixed(2));
   const qrDataUrl =
     electronicDoc?.qrString
       ? (() => {
@@ -1512,14 +1529,22 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
             {electronicDoc ? (
               <>
                 <div>Cliente: {electronicDoc.customerName}</div>
-                <div>
-                  {electronicDoc.customerDocType === '6'
-                    ? 'RUC'
-                    : electronicDoc.customerDocType === '1'
-                    ? 'DNI'
-                    : 'Doc.'}
-                  : {electronicDoc.customerDocNumber}
-                </div>
+                {!(
+                  !electronicDoc.customerDocNumber ||
+                  electronicDoc.customerDocType === '0' ||
+                  electronicDoc.customerDocNumber === '00000000' ||
+                  (electronicDoc.customerDocNumber === '99999999' &&
+                    /cliente(s)? varios/i.test(electronicDoc.customerName || ''))
+                ) && (
+                  <div>
+                    {electronicDoc.customerDocType === '6'
+                      ? 'RUC'
+                      : electronicDoc.customerDocType === '1'
+                      ? 'DNI'
+                      : 'Doc.'}
+                    : {electronicDoc.customerDocNumber}
+                  </div>
+                )}
               </>
             ) : (
               (order?.customerName || tablePreview?.customerName) && (
@@ -1566,14 +1591,22 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
                 <span>- S/ {order.discountAmount.toFixed(2)}</span>
               </div>
             ) : null}
-            <div className="flex justify-between">
-              <span>Op. Gravada / Subt.:</span>
-              <span>S/ {subtotal.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>IGV ({igvLabel}):</span>
-              <span>S/ {tax.toFixed(2)}</span>
-            </div>
+            {isNrus ? (
+              <div className="text-[10px] text-slate-600 text-center">
+                Operación Nuevo RUS (sin desglose de IGV)
+              </div>
+            ) : (
+              <>
+                <div className="flex justify-between">
+                  <span>Op. Gravada / Subt.:</span>
+                  <span>S/ {subtotal.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>IGV ({igvLabel}):</span>
+                  <span>S/ {tax.toFixed(2)}</span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between font-black text-sm pt-1 border-t border-slate-300">
               <span>TOTAL:</span>
               <span>S/ {total.toFixed(2)}</span>
@@ -1631,7 +1664,8 @@ export const PosTicketModal: React.FC<TicketModalProps> = ({
                   order,
                   tablePreview,
                   autoDisposablesCharge,
-                  igvRate: activeIgvRate
+                  igvRate: activeIgvRate,
+                  taxRegime: order?.taxRegime || taxRegime
                 })
                   .catch(() => {})
                   .finally(() => setSharingPdf(false));

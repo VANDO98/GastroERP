@@ -409,7 +409,7 @@ export function createProtectedSecurityRouter(io: Server) {
             actorName: actor?.name,
             actorRole: actor?.role,
             ip: getClientIp(req),
-            targetId: id,
+            targetId: String(id || ''),
             outcome: 'OK',
             metadata: { role, pinChanged: Boolean(pin), isActive }
           });
@@ -487,7 +487,7 @@ export function createProtectedSecurityRouter(io: Server) {
         actorName: actor?.name,
         actorRole: actor?.role,
         ip: getClientIp(req),
-        targetId: id,
+        targetId: String(id || ''),
         outcome: 'OK'
       });
       res.json({ success: true });

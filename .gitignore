@@ -57,3 +57,7 @@ android-app/local.properties
 
 # Documentación externa / referencias locales de proveedores
 Documentacion Apisunat/
+
+# Notas y consultas locales (no subir a Git)
+*.local.md
+docs/CONSULTAS_CONTADOR_APISUNAT.local.md

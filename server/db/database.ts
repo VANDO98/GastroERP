@@ -7,6 +7,7 @@ import {
   clearRuntimeSecretsKey,
   getDataDir,
   getDatabasePath,
+  isCloudSyncedPath,
   isPlainSqliteFile,
   isVaultInitialized,
   saveVaultEnvelope,
@@ -36,6 +37,11 @@ export function openEncryptedDatabase(dekHex: string): void {
   }
 
   const targetDbPath = getDatabasePath();
+  if (isCloudSyncedPath(targetDbPath)) {
+    console.warn(
+      `⚠️  [SQLite/WAL] La base de datos activa está dentro de una carpeta sincronizada en vivo (${targetDbPath}). Configura GASTRO_DATA_DIR en una ruta local dedicada (ej. C:\\GastroERP\\data) para evitar bloqueos o corrupción del WAL.`
+    );
+  }
   fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
   const instance = new Database(targetDbPath);
   try {
@@ -752,6 +758,14 @@ export function initDatabase() {
       if (!fiscalCols.some(c => c.name === 'padron_token_encrypted')) {
         db.prepare("ALTER TABLE fiscal_config ADD COLUMN padron_token_encrypted TEXT NOT NULL DEFAULT ''").run();
       }
+      if (!fiscalCols.some(c => c.name === 'allow_internal_ticket_roles')) {
+        db.prepare(
+          `ALTER TABLE fiscal_config ADD COLUMN allow_internal_ticket_roles TEXT NOT NULL DEFAULT '["admin","master_tech"]'`
+        ).run();
+      }
+      if (!fiscalCols.some(c => c.name === 'nrus_category')) {
+        db.prepare('ALTER TABLE fiscal_config ADD COLUMN nrus_category INTEGER NOT NULL DEFAULT 1').run();
+      }
       // Inferir MYPE si tenía igv_rate ~0.10 o 0.105 heredado de versión previa
       db.prepare(
         "UPDATE fiscal_config SET tax_regime = 'MYPE_RESTAURANTE' WHERE tax_regime = 'GENERAL' AND igv_rate > 0.05 AND igv_rate < 0.15"
@@ -771,6 +785,15 @@ export function initDatabase() {
     const dirCols = db.prepare('PRAGMA table_info(fiscal_directory)').all() as Array<{ name: string }>;
     if (!dirCols.some(c => c.name === 'ubigeo')) {
       db.prepare("ALTER TABLE fiscal_directory ADD COLUMN ubigeo TEXT NOT NULL DEFAULT ''").run();
+    }
+
+    // Migración idempotente para electronic_documents (anulación pendiente y payload de depuración capa 01)
+    const edocCols = db.prepare('PRAGMA table_info(electronic_documents)').all() as Array<{ name: string }>;
+    if (!edocCols.some(c => c.name === 'void_reference_id')) {
+      db.prepare("ALTER TABLE electronic_documents ADD COLUMN void_reference_id TEXT NOT NULL DEFAULT ''").run();
+    }
+    if (!edocCols.some(c => c.name === 'debug_payload_json')) {
+      db.prepare("ALTER TABLE electronic_documents ADD COLUMN debug_payload_json TEXT NOT NULL DEFAULT ''").run();
     }
 
     // Sembrar series estándar si no existen (idempotente para BD existentes)

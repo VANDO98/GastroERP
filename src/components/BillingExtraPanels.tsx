@@ -37,6 +37,32 @@ const DEBIT_REASONS = [
   { code: '03', label: '03 — Penalidades / Otros conceptos' }
 ];
 
+const SUNAT_DISPATCH_UNIT_OPTIONS = [
+  { code: 'NIU', label: 'NIU — Unidad (Bienes)' },
+  { code: 'ZZ', label: 'ZZ — Servicio' },
+  { code: 'KGM', label: 'KGM — Kilogramo' },
+  { code: 'GRM', label: 'GRM — Gramo' },
+  { code: 'MGM', label: 'MGM — Miligramo' },
+  { code: 'LTR', label: 'LTR — Litro' },
+  { code: 'MLT', label: 'MLT — Mililitro' },
+  { code: 'ONZ', label: 'ONZ — Onza' },
+  { code: 'BJ', label: 'BJ — Balde' },
+  { code: 'BG', label: 'BG — Bolsa' },
+  { code: 'BO', label: 'BO — Botella' },
+  { code: 'BX', label: 'BX — Caja' },
+  { code: 'CA', label: 'CA — Lata' },
+  { code: 'PK', label: 'PK — Paquete' },
+  { code: 'CJ', label: 'CJ — Cono' },
+  { code: 'KT', label: 'KT — Kit' },
+  { code: 'SET', label: 'SET — Juego / Set' },
+  { code: 'C62', label: 'C62 — Pieza' },
+  { code: 'DZN', label: 'DZN — Docena' },
+  { code: 'CEN', label: 'CEN — Ciento' },
+  { code: 'MLL', label: 'MLL — Millar' },
+  { code: 'GLL', label: 'GLL — Galón US' },
+  { code: 'GLI', label: 'GLI — Galón inglés' }
+];
+
 // ============================================================================
 // 1. PANEL DE GUÍAS DE REMISIÓN ELECTRÓNICAS (FASE C - CATÁLOGO 09)
 // ============================================================================
@@ -539,17 +565,22 @@ export const DispatchGuidesPanel: React.FC<{
                   placeholder="Descripción del bien *"
                   className="col-span-7 px-2.5 py-1.5 rounded-xl border border-slate-300"
                 />
-                <input
-                  type="text"
+                <select
                   value={it.unitCode || 'NIU'}
                   onChange={e =>
                     setItems(prev =>
-                      prev.map((r, i) => (i === idx ? { ...r, unitCode: e.target.value.toUpperCase() } : r))
+                      prev.map((r, i) => (i === idx ? { ...r, unitCode: e.target.value } : r))
                     )
                   }
-                  placeholder="Unidad"
-                  className="col-span-2 px-2 py-1.5 rounded-xl border border-slate-300 font-mono uppercase"
-                />
+                  aria-label="Unidad de medida SUNAT"
+                  className="col-span-2 px-2 py-1.5 rounded-xl border border-slate-300 font-mono text-xs bg-white text-slate-900"
+                >
+                  {SUNAT_DISPATCH_UNIT_OPTIONS.map(opt => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="number"
                   step="0.01"

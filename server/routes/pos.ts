@@ -216,7 +216,7 @@ export function createPosRouter(io: Server) {
           actorName: actor?.name,
           actorRole: actor?.role,
           ip: getClientIp(req),
-          targetId: tableId,
+          targetId: String(tableId || ''),
           outcome: 'OK',
           metadata: { previousItemsCount: prevItems.length }
         });

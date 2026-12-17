@@ -1,3 +1,4 @@
+import { normalizeSunatUnitCode } from './sunatUnits.js';
 import type {
   CalculatedCpeItem,
   CalculatedCpeTotals,
@@ -88,9 +89,9 @@ export function calculateCpeTotals(
 
     return {
       code: String(it.code || `ITEM-${idx + 1}`).trim() || `ITEM-${idx + 1}`,
-      description: String(it.description || 'Producto').trim().slice(0, 250),
+      description: (String(it.description || '').trim() || 'Producto').slice(0, 250),
       quantity: qty,
-      unitCode: String(it.unitCode || 'NIU').trim(),
+      unitCode: normalizeSunatUnitCode(it.unitCode, { defaultWhenEmpty: true }),
       taxAffectation: affectation,
       taxName,
       effectiveIgvRate: isTaxed ? rate : 0,

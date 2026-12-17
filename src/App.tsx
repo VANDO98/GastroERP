@@ -59,6 +59,7 @@ function AppContent() {
     isInitialLoading,
     syncError,
     saveError,
+    fiscalEnvironmentWarning,
     dismissSaveError,
     retrySync,
     authChecking,
@@ -172,6 +173,20 @@ function AppContent() {
     <div className={`h-screen max-h-screen flex flex-col font-sans select-none antialiased transition-colors overflow-hidden ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Barra superior de navegación y métricas */}
       <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
+
+      {fiscalEnvironmentWarning && (
+        <div
+          role="alert"
+          className={`px-4 py-2 border-b flex items-center gap-2 text-xs font-black ${
+            isLight
+              ? 'bg-amber-100 border-amber-300 text-amber-950'
+              : 'bg-amber-950/90 border-amber-500/50 text-amber-200'
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>{fiscalEnvironmentWarning}</span>
+        </div>
+      )}
 
       {saveError && (
         <div

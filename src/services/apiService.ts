@@ -1,13 +1,11 @@
 import { io } from 'socket.io-client';
 
-// Detecta automáticamente la IP del host desde el navegador del dispositivo (PC, Tablet o Móvil)
-const serverHost = window.location.hostname || 'localhost';
-const DEV_FRONTEND_PORT = String(import.meta.env.VITE_PORT || '5180');
-const API_PORT = String(import.meta.env.VITE_API_PORT || '3080');
-const isViteDevProxy = import.meta.env.DEV || window.location.port === DEV_FRONTEND_PORT;
+const explicitBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
 
-export const API_URL = isViteDevProxy ? '/api' : `http://${serverHost}:${API_PORT}/api`;
-export const SOCKET_URL = isViteDevProxy ? undefined : `http://${serverHost}:${API_PORT}`;
+export const API_URL = explicitBaseUrl ? `${explicitBaseUrl}/api` : '/api';
+export const SOCKET_URL = explicitBaseUrl || window.location.origin;
 export const AUTH_TOKEN_KEY = 'gastro_auth_token';
 
 // Purgar cualquier token heredado de sessionStorage (las sesiones ahora viajan en cookie HttpOnly)
@@ -224,36 +222,7 @@ export async function fetchSecurityAuditLogsApi(options: { limit?: number; event
 }
 
 export async function fetchBootstrap() {
-  try {
-    return await apiFetch('/bootstrap');
-  } catch (err: any) {
-    if (
-      err?.status === 401 ||
-      err?.status === 403 ||
-      err?.status === 503 ||
-      err?.code === 'VAULT_LOCKED' ||
-      (err?.message && (err.message.includes('401') || err.message.includes('PIN') || err.message.includes('bóveda')))
-    ) {
-      throw err;
-    }
-    console.warn(`[apiService] Intento vía API_URL falló, probando puerto ${API_PORT} directo...`, err);
-  }
-
-  const directUrl = `http://${serverHost}:${API_PORT}/api/bootstrap`;
-  const resDirect = await fetch(directUrl, {
-    credentials: 'include',
-    headers: { 'X-Requested-With': 'GastroERP' }
-  });
-  if (!resDirect.ok) {
-    if (resDirect.status === 503 && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('gastro:vault-locked'));
-    }
-    if (resDirect.status === 401 && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('gastro:unauthorized'));
-    }
-    throw new Error(`Error al conectar con la base de datos central en el puerto ${API_PORT}`);
-  }
-  return resDirect.json();
+  return apiFetch('/bootstrap');
 }
 
 export async function saveCompanyConfig(config: any) {
@@ -430,6 +399,7 @@ export type ElectronicDocStatus =
   | 'ACCEPTED'
   | 'OBSERVED'
   | 'REJECTED'
+  | 'VOID_PENDING'
   | 'VOIDED_NC'
   | 'CONVERTED';
 
@@ -481,6 +451,8 @@ export interface FiscalConfigDto {
   needsCorrelativeResync: boolean;
   isLockedByMaster: boolean;
   featureFlags: FiscalFeatureFlags;
+  allowInternalTicketRoles?: string[];
+  nrusCategory?: 1 | 2;
   updatedAt: string | null;
 }
 
@@ -508,6 +480,9 @@ export interface PosFiscalConfigDto {
   environment: FiscalEnvironment;
   needsCorrelativeResync: boolean;
   featureFlags?: FiscalFeatureFlags;
+  allowInternalTicketRoles?: string[];
+  nrusCategory?: 1 | 2;
+  fiscalEnvironmentWarning?: string | null;
   activeDocTypes: AllSeriesDocType[];
   activeSeries: Array<{ docType: AllSeriesDocType; series: string; currentCorrelative: number }>;
 }
@@ -541,6 +516,7 @@ export interface ElectronicDocumentDto {
   retryCount: number;
   nextRetryAt: string | null;
   lastError: string;
+  voidReferenceId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -563,8 +539,24 @@ export interface CorrelativeProbeItemDto {
   probeStatus: string;
 }
 
+export interface NrusMonthlySummaryDto {
+  month: string;
+  taxRegime: TaxRegime;
+  category: 1 | 2;
+  limit: number;
+  monthlySales: number;
+  monthlyPurchases: number;
+  governingAmount: number;
+  percentUsed: number;
+  alertLevel: 'OK' | 'WARNING_85' | 'CRITICAL_90' | 'EXCEEDED';
+}
+
 export async function fetchPosFiscalConfigApi() {
   return apiFetch<PosFiscalConfigDto>('/billing/pos-config');
+}
+
+export async function fetchNrusMonthlySummaryApi() {
+  return apiFetch<NrusMonthlySummaryDto>('/billing/nrus-monthly-summary');
 }
 
 export async function fetchBillingPendingSummaryApi() {
@@ -593,6 +585,8 @@ export async function saveFiscalAdminConfigApi(payload: {
   clearPadronToken?: boolean;
   isLockedByMaster?: boolean;
   featureFlags?: Partial<FiscalFeatureFlags>;
+  allowInternalTicketRoles?: string[];
+  nrusCategory?: 1 | 2;
 }) {
   return apiFetch<{ success: boolean; config: FiscalConfigDto; companyConfig: any }>('/admin/fiscal/config', {
     method: 'PUT',
@@ -759,6 +753,20 @@ export async function reissueRejectedCpeApi(
     {
       method: 'POST',
       body: JSON.stringify(payload)
+    }
+  );
+}
+
+export async function resolveVoidPendingApi(
+  id: string,
+  resolution: 'confirm_void' | 'revert_accepted',
+  reason?: string
+) {
+  return apiFetch<{ success: boolean; document: ElectronicDocumentDto }>(
+    `/billing/documents/${encodeURIComponent(id)}/resolve-void-pending`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ resolution, reason })
     }
   );
 }

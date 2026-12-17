@@ -76,6 +76,8 @@ export const FiscalSettingsPanel: React.FC<FiscalSettingsPanelProps> = ({ isLigh
   const [padronProvider, setPadronProvider] = useState<PadronProviderCode>('LOCAL_ONLY');
   const [newPadronToken, setNewPadronToken] = useState('');
   const [featureFlags, setFeatureFlags] = useState<FiscalFeatureFlags>({ ...DEFAULT_FISCAL_FEATURE_FLAGS });
+  const [allowInternalTicketRoles, setAllowInternalTicketRoles] = useState<string[]>(['admin', 'master_tech']);
+  const [nrusCategory, setNrusCategory] = useState<1 | 2>(1);
 
   // Nueva serie
   const [newSeriesDocType, setNewSeriesDocType] = useState<AllSeriesDocType>('03');
@@ -118,6 +120,12 @@ export const FiscalSettingsPanel: React.FC<FiscalSettingsPanelProps> = ({ isLigh
         setApiUrl(data.config.apiUrl || '');
         setPadronProvider(data.config.padronProvider || 'LOCAL_ONLY');
         setFeatureFlags({ ...DEFAULT_FISCAL_FEATURE_FLAGS, ...(data.config.featureFlags || {}) });
+        setAllowInternalTicketRoles(
+          Array.isArray(data.config.allowInternalTicketRoles)
+            ? data.config.allowInternalTicketRoles
+            : ['admin', 'master_tech']
+        );
+        setNrusCategory(data.config.nrusCategory === 2 ? 2 : 1);
       }
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Error al cargar configuración fiscal.' });
@@ -208,6 +216,8 @@ export const FiscalSettingsPanel: React.FC<FiscalSettingsPanelProps> = ({ isLigh
         apiUrl: apiUrl.trim(),
         padronProvider,
         featureFlags,
+        allowInternalTicketRoles,
+        nrusCategory,
         ...(newApiToken.trim() ? { apiToken: newApiToken.trim() } : {}),
         ...(newPadronToken.trim() ? { padronToken: newPadronToken.trim() } : {})
       });
@@ -537,6 +547,57 @@ export const FiscalSettingsPanel: React.FC<FiscalSettingsPanelProps> = ({ isLigh
               </p>
             </div>
           </div>
+
+          {(taxRegime === 'NRUS' || billingMode === 'HYBRID') && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-amber-50/70 border border-amber-200">
+              {taxRegime === 'NRUS' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Categoría Nuevo RUS (Tope Mensual)
+                  </label>
+                  <select
+                    disabled={!canEditFiscal || busy}
+                    value={nrusCategory}
+                    onChange={e => setNrusCategory(Number(e.target.value) === 2 ? 2 : 1)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold disabled:opacity-65"
+                  >
+                    <option value={1}>Categoría 1 — Hasta S/ 5,000 / mes</option>
+                    <option value={2}>Categoría 2 — Hasta S/ 8,000 / mes</option>
+                  </select>
+                </div>
+              )}
+              {billingMode === 'HYBRID' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Roles con permiso para Nota Venta (00) en Producción
+                  </label>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {(['admin', 'master_tech', 'caja', 'mozo'] as const).map(roleOpt => {
+                      const checked = allowInternalTicketRoles.includes(roleOpt);
+                      return (
+                        <label
+                          key={roleOpt}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!canEditFiscal || busy}
+                            checked={checked}
+                            onChange={e => {
+                              setAllowInternalTicketRoles(prev =>
+                                e.target.checked ? Array.from(new Set([...prev, roleOpt])) : prev.filter(r => r !== roleOpt)
+                              );
+                            }}
+                          />
+                          <span>{roleOpt}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="pt-2 border-t border-slate-200 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
