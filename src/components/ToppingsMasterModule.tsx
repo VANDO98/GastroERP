@@ -223,7 +223,7 @@ export const ToppingsMasterModule: React.FC = () => {
   });
 
   return (
-    <div className={`flex-1 overflow-y-auto h-full min-h-0 p-4 sm:p-6 flex flex-col space-y-5 ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`w-full min-w-0 p-4 sm:p-6 flex flex-col space-y-5 ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Header */}
       <div className={`flex flex-wrap items-center justify-between gap-3 pb-4 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
         <div>
@@ -293,7 +293,7 @@ export const ToppingsMasterModule: React.FC = () => {
       <div className={`rounded-3xl border shadow-sm flex flex-col ${
         isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
       }`}>
-        <div className="overflow-auto max-h-[62vh] rounded-3xl">
+        <div className="w-full overflow-x-auto rounded-3xl">
           <table className="w-full text-left border-collapse text-xs relative">
             <thead className="sticky top-0 z-10 shadow-sm">
               <tr className={`border-b text-[10px] font-black uppercase tracking-wider backdrop-blur-md ${

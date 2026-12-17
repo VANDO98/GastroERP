@@ -142,6 +142,7 @@ export interface Product {
   category?: string;
   recipeType?: 'final' | 'intermedia' | 'base';
   isActive?: boolean; // Control para activar/inactivar en carta POS
+  taxAffectation?: '10' | '20' | '30'; // Afectación tributaria SUNAT por producto (10 Gravado, 20 Exonerado, 30 Inafecto)
   yieldUnit?: MeasurementUnit; // kg o L para subrecetas base
   ui: ProductUiConfig;
   quickModifiers: QuickModifier[];
@@ -292,6 +293,8 @@ export interface Order {
   subtotal: number;
   tax: number;
   total: number;
+  igvRate?: number;
+  taxRegime?: 'GENERAL' | 'MYPE_RESTAURANTE' | 'NRUS';
   totalFoodCost: number;
   paymentMethod: 'efectivo' | 'yape_plin' | 'tarjeta' | 'mixto';
   paymentBreakdown?: {

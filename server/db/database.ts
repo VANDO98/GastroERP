@@ -4,16 +4,19 @@ import path from 'node:path';
 import { hashPin } from '../auth/authService.js';
 import {
   buildVaultEnvelope,
+  clearRuntimeSecretsKey,
   getDataDir,
   getDatabasePath,
   isPlainSqliteFile,
   isVaultInitialized,
-  saveVaultEnvelope
+  saveVaultEnvelope,
+  setRuntimeSecretsKeyFromDek
 } from '../security/vaultService.js';
 
 export const dbPath = getDatabasePath();
 
 let activeDb: Database.Database | null = null;
+let activeDekHex: string | null = null;
 
 export function isDatabaseUnlocked(): boolean {
   return activeDb !== null;
@@ -49,8 +52,12 @@ export function openEncryptedDatabase(dekHex: string): void {
     instance.pragma('foreign_keys = ON');
 
     activeDb = instance;
+    activeDekHex = dekHex;
+    setRuntimeSecretsKeyFromDek(dekHex);
     initDatabase();
   } catch (err) {
+    activeDekHex = null;
+    clearRuntimeSecretsKey();
     try {
       instance.close();
     } catch {
@@ -62,6 +69,8 @@ export function openEncryptedDatabase(dekHex: string): void {
 }
 
 export function closeDatabase(): void {
+  activeDekHex = null;
+  clearRuntimeSecretsKey();
   if (!activeDb) return;
   try {
     activeDb.pragma('wal_checkpoint(TRUNCATE)');
@@ -73,6 +82,75 @@ export function closeDatabase(): void {
   } finally {
     activeDb = null;
   }
+}
+
+/**
+ * Restaura atómicamente la base SQLCipher desde un archivo de respaldo verificado,
+ * activando automáticamente la Cuarentena Fiscal (`needs_correlative_resync = 1`)
+ * para evitar cualquier emisión con correlativos duplicados.
+ */
+export function replaceEncryptedDatabaseFromBackup(backupPath: string): void {
+  if (!activeDb || !activeDekHex) {
+    throw new Error('VAULT_LOCKED: La bóveda debe estar desbloqueada para restaurar un respaldo.');
+  }
+  if (!fs.existsSync(backupPath)) {
+    throw new Error('El archivo de respaldo seleccionado no existe.');
+  }
+
+  const dekHex = activeDekHex;
+
+  // 1. Verificar que el respaldo se descifra con la DEK vigente y pasa integrity_check
+  const probeDb = new Database(backupPath, { readonly: true });
+  try {
+    probeDb.pragma("cipher='sqlcipher'");
+    probeDb.pragma('legacy=4');
+    probeDb.pragma(`key="x'${dekHex}'"`);
+    const integrity = probeDb.pragma('integrity_check', { simple: true });
+    if (integrity !== 'ok') {
+      throw new Error(`El respaldo falló integrity_check: ${String(integrity)}`);
+    }
+    const tablesCount = probeDb
+      .prepare("SELECT count(*) as c FROM sqlite_master WHERE type='table'")
+      .get() as { c: number };
+    if (!tablesCount || tablesCount.c <= 0) {
+      throw new Error('El respaldo no contiene tablas válidas.');
+    }
+  } finally {
+    probeDb.close();
+  }
+
+  // 2. Consolidar WAL a modo DELETE (elimina -wal/-shm desde SQLite), cerrar conexión y reemplazar
+  const targetDbPath = getDatabasePath();
+  try {
+    activeDb.pragma('wal_checkpoint(TRUNCATE)');
+    activeDb.pragma('journal_mode = DELETE');
+  } catch {
+    // continuar con cierre seguro
+  }
+  closeDatabase();
+
+  try {
+    removeWalSidecars(targetDbPath);
+    fs.copyFileSync(backupPath, targetDbPath);
+    openEncryptedDatabase(dekHex);
+  } catch (ioErr) {
+    if (!activeDb) {
+      try {
+        openEncryptedDatabase(dekHex);
+      } catch {
+        // la bóveda quedó sellada si tampoco se pudo reabrir la BD previa
+      }
+    }
+    throw ioErr;
+  }
+
+  // 3. Activar Cuarentena Fiscal Post-Restauración
+  const restoredDb = getDb();
+  restoredDb
+    .prepare(
+      "UPDATE fiscal_config SET needs_correlative_resync = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 'current'"
+    )
+    .run();
 }
 
 function copySqliteGroupIfExists(srcBase: string, destDir: string): void {
@@ -444,6 +522,128 @@ export function initDatabase() {
       data TEXT NOT NULL,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    -- Configuración Fiscal y SUNAT (administración exclusiva MASTER_TECH)
+    CREATE TABLE IF NOT EXISTS fiscal_config (
+      id TEXT PRIMARY KEY,
+      ruc TEXT NOT NULL DEFAULT '',
+      razon_social TEXT NOT NULL DEFAULT '',
+      nombre_comercial TEXT NOT NULL DEFAULT '',
+      direccion_fiscal TEXT NOT NULL DEFAULT '',
+      ubigeo TEXT NOT NULL DEFAULT '',
+      tax_regime TEXT NOT NULL DEFAULT 'GENERAL',
+      igv_rate REAL NOT NULL DEFAULT 0.18,
+      billing_mode TEXT NOT NULL DEFAULT 'INTERNAL_ONLY',
+      provider_code TEXT NOT NULL DEFAULT 'NULL',
+      api_url TEXT NOT NULL DEFAULT '',
+      api_token_encrypted TEXT NOT NULL DEFAULT '',
+      environment TEXT NOT NULL DEFAULT 'SANDBOX',
+      needs_correlative_resync INTEGER NOT NULL DEFAULT 0,
+      is_locked_by_master INTEGER NOT NULL DEFAULT 1,
+      feature_flags TEXT NOT NULL DEFAULT '{}',
+      padron_provider TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+      padron_token_encrypted TEXT NOT NULL DEFAULT '',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Series y Correlativos Fiscales / Internos con control atómico
+    CREATE TABLE IF NOT EXISTS document_series (
+      id TEXT PRIMARY KEY,
+      doc_type TEXT NOT NULL,
+      series TEXT NOT NULL,
+      current_correlative INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(doc_type, series)
+    );
+
+    -- Comprobantes Electrónicos (SUNAT) y Notas de Venta Internas
+    CREATE TABLE IF NOT EXISTS electronic_documents (
+      id TEXT PRIMARY KEY,
+      sale_id TEXT NOT NULL,
+      parent_document_id TEXT,
+      doc_type TEXT NOT NULL,
+      series TEXT NOT NULL,
+      correlative INTEGER NOT NULL,
+      full_number TEXT NOT NULL,
+      issue_date TEXT NOT NULL,
+      customer_doc_type TEXT NOT NULL DEFAULT '0',
+      customer_doc_number TEXT NOT NULL DEFAULT '00000000',
+      customer_name TEXT NOT NULL DEFAULT 'CLIENTES VARIOS',
+      customer_address TEXT NOT NULL DEFAULT '',
+      taxable_amount REAL NOT NULL DEFAULT 0,
+      igv_amount REAL NOT NULL DEFAULT 0,
+      total_amount REAL NOT NULL DEFAULT 0,
+      igv_rate REAL NOT NULL DEFAULT 0.18,
+      status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+      provider_code TEXT NOT NULL DEFAULT 'NULL',
+      hash_code TEXT NOT NULL DEFAULT '',
+      qr_string TEXT NOT NULL DEFAULT '',
+      sunat_response_code TEXT NOT NULL DEFAULT '',
+      sunat_description TEXT NOT NULL DEFAULT '',
+      pdf_url TEXT NOT NULL DEFAULT '',
+      xml_url TEXT NOT NULL DEFAULT '',
+      cdr_url TEXT NOT NULL DEFAULT '',
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      next_retry_at TEXT,
+      last_error TEXT NOT NULL DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(doc_type, series, correlative)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_edocs_sale_id ON electronic_documents(sale_id);
+    CREATE INDEX IF NOT EXISTS idx_edocs_status ON electronic_documents(status);
+    CREATE INDEX IF NOT EXISTS idx_edocs_full_number ON electronic_documents(full_number);
+
+    -- Guías de Remisión Electrónicas Remitente (09 - GRE APISUNAT /api/v3/dispatches)
+    CREATE TABLE IF NOT EXISTS dispatch_guides (
+      id TEXT PRIMARY KEY,
+      series TEXT NOT NULL,
+      correlative INTEGER NOT NULL,
+      full_number TEXT NOT NULL,
+      issue_date TEXT NOT NULL,
+      transfer_date TEXT NOT NULL,
+      reason_code TEXT NOT NULL DEFAULT '01',
+      transport_mode TEXT NOT NULL DEFAULT '02',
+      recipient_doc_type TEXT NOT NULL DEFAULT '6',
+      recipient_doc_number TEXT NOT NULL DEFAULT '',
+      recipient_name TEXT NOT NULL DEFAULT '',
+      origin_ubigeo TEXT NOT NULL DEFAULT '',
+      origin_address TEXT NOT NULL DEFAULT '',
+      dest_ubigeo TEXT NOT NULL DEFAULT '',
+      dest_address TEXT NOT NULL DEFAULT '',
+      gross_weight REAL NOT NULL DEFAULT 1,
+      packages_count INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+      hash_code TEXT NOT NULL DEFAULT '',
+      pdf_url TEXT NOT NULL DEFAULT '',
+      xml_url TEXT NOT NULL DEFAULT '',
+      cdr_url TEXT NOT NULL DEFAULT '',
+      sunat_description TEXT NOT NULL DEFAULT '',
+      related_document_id TEXT NOT NULL DEFAULT '',
+      related_document_number TEXT NOT NULL DEFAULT '',
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(series, correlative)
+    );
+
+    -- Directorio / Caché Local Verificada de Clientes (DNI / RUC) para no repetir consultas externas
+    CREATE TABLE IF NOT EXISTS fiscal_directory (
+      doc_type TEXT NOT NULL,
+      doc_number TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      ubigeo TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT '',
+      condition TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'MANUAL',
+      verified INTEGER NOT NULL DEFAULT 0,
+      fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (doc_type, doc_number)
+    );
   `);
 
   // Migraciones seguras para columnas agregadas
@@ -494,11 +694,99 @@ export function initDatabase() {
       insertUser.run('usr-barra', 'Operario Barra KDS', 'barra', hashPin('4444'));
     }
 
+    // Garantizar siempre un usuario técnico MASTER_TECH idempotente para configuración fiscal y restauración
+    const masterTechCount = db
+      .prepare("SELECT COUNT(*) as count FROM staff_users WHERE role = 'master_tech' AND is_active = 1")
+      .get() as { count: number };
+    if (!masterTechCount || masterTechCount.count === 0) {
+      const masterTechPin = (process.env.MASTER_TECH_DEFAULT_PIN || '999999').trim();
+      db.prepare(
+        'INSERT OR REPLACE INTO staff_users (id, name, role, pin_hash, is_active) VALUES (?, ?, ?, ?, 1)'
+      ).run('usr-master-tech', 'Soporte Técnico Master', 'master_tech', hashPin(masterTechPin));
+    }
+
     const secRow = db.prepare('SELECT id FROM security_config WHERE id = ?').get('current');
     if (!secRow) {
       const initialRequire = process.env.REQUIRE_AUTH === 'true' ? 1 : 0;
       db.prepare('INSERT INTO security_config (id, require_auth) VALUES (?, ?)').run('current', initialRequire);
     }
+
+    // Sembrar configuración fiscal inicial en modo interno seguro (NULL) heredando datos básicos de company_config si existen
+    const fiscalRow = db.prepare('SELECT id FROM fiscal_config WHERE id = ?').get('current');
+    if (!fiscalRow) {
+      let initRuc = '';
+      let initRazon = '';
+      let initComercial = '';
+      let initDir = '';
+      try {
+        const compRow = db.prepare('SELECT data FROM company_config WHERE id = ?').get('current') as
+          | { data: string }
+          | undefined;
+        if (compRow?.data) {
+          const parsedComp = JSON.parse(compRow.data);
+          initRuc = String(parsedComp.ruc || '').trim();
+          initRazon = String(parsedComp.businessName || '').trim();
+          initComercial = String(parsedComp.tradeName || '').trim();
+          initDir = String(parsedComp.address || '').trim();
+        }
+      } catch {
+        // continuar con valores vacíos si company_config aún no existe
+      }
+      db.prepare(`
+        INSERT INTO fiscal_config
+        (id, ruc, razon_social, nombre_comercial, direccion_fiscal, ubigeo, tax_regime, igv_rate, billing_mode, provider_code, api_url, api_token_encrypted, environment, needs_correlative_resync, is_locked_by_master, feature_flags)
+        VALUES ('current', ?, ?, ?, ?, '', 'GENERAL', 0.18, 'INTERNAL_ONLY', 'NULL', '', '', 'SANDBOX', 0, 1, '{}')
+      `).run(initRuc, initRazon, initComercial, initDir);
+    } else {
+      // Migración idempotente para bases existentes sin columna tax_regime o feature_flags
+      const fiscalCols = db.prepare('PRAGMA table_info(fiscal_config)').all() as Array<{ name: string }>;
+      if (!fiscalCols.some(c => c.name === 'tax_regime')) {
+        db.prepare("ALTER TABLE fiscal_config ADD COLUMN tax_regime TEXT NOT NULL DEFAULT 'GENERAL'").run();
+      }
+      if (!fiscalCols.some(c => c.name === 'feature_flags')) {
+        db.prepare("ALTER TABLE fiscal_config ADD COLUMN feature_flags TEXT NOT NULL DEFAULT '{}'").run();
+      }
+      if (!fiscalCols.some(c => c.name === 'padron_provider')) {
+        db.prepare("ALTER TABLE fiscal_config ADD COLUMN padron_provider TEXT NOT NULL DEFAULT 'LOCAL_ONLY'").run();
+      }
+      if (!fiscalCols.some(c => c.name === 'padron_token_encrypted')) {
+        db.prepare("ALTER TABLE fiscal_config ADD COLUMN padron_token_encrypted TEXT NOT NULL DEFAULT ''").run();
+      }
+      // Inferir MYPE si tenía igv_rate ~0.10 o 0.105 heredado de versión previa
+      db.prepare(
+        "UPDATE fiscal_config SET tax_regime = 'MYPE_RESTAURANTE' WHERE tax_regime = 'GENERAL' AND igv_rate > 0.05 AND igv_rate < 0.15"
+      ).run();
+    }
+
+    // Migración idempotente para dispatch_guides (vinculación con comprobante origen)
+    const dispatchCols = db.prepare('PRAGMA table_info(dispatch_guides)').all() as Array<{ name: string }>;
+    if (!dispatchCols.some(c => c.name === 'related_document_id')) {
+      db.prepare("ALTER TABLE dispatch_guides ADD COLUMN related_document_id TEXT NOT NULL DEFAULT ''").run();
+    }
+    if (!dispatchCols.some(c => c.name === 'related_document_number')) {
+      db.prepare("ALTER TABLE dispatch_guides ADD COLUMN related_document_number TEXT NOT NULL DEFAULT ''").run();
+    }
+
+    // Migración idempotente para fiscal_directory (soporte de ubigeo en caché)
+    const dirCols = db.prepare('PRAGMA table_info(fiscal_directory)').all() as Array<{ name: string }>;
+    if (!dirCols.some(c => c.name === 'ubigeo')) {
+      db.prepare("ALTER TABLE fiscal_directory ADD COLUMN ubigeo TEXT NOT NULL DEFAULT ''").run();
+    }
+
+    // Sembrar series estándar si no existen (idempotente para BD existentes)
+    const insSeries = db.prepare(
+      'INSERT OR IGNORE INTO document_series (id, doc_type, series, current_correlative, active) VALUES (?, ?, ?, 0, 1)'
+    );
+    insSeries.run('ser-t001', '00', 'T001');
+    insSeries.run('ser-b001', '03', 'B001');
+    insSeries.run('ser-f001', '01', 'F001');
+    insSeries.run('ser-bc01', '07', 'BC01');
+    insSeries.run('ser-fc01', '07', 'FC01');
+    insSeries.run('ser-bd01', '08', 'BD01');
+    insSeries.run('ser-fd01', '08', 'FD01');
+    // En GRE Remitente API (09) la serie válida inicia con T (ej. T001); EG01 es solo Portal SOL
+    db.prepare("UPDATE document_series SET active = 0 WHERE doc_type = '09' AND series = 'EG01'").run();
+    insSeries.run('ser-gre-t001', '09', 'T001');
   } catch (err) {
     console.error('Error inicializando configuración de seguridad:', err);
   }

@@ -54,3 +54,6 @@ android-app/.gradle/
 android-app/build/
 android-app/app/build/
 android-app/local.properties
+
+# Documentación externa / referencias locales de proveedores
+Documentacion Apisunat/

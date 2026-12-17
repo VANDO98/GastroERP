@@ -22,7 +22,9 @@ import {
   Lock,
   KeyRound,
   AlertCircle,
-  RefreshCw
+  RefreshCw,
+  FileCheck2,
+  RotateCcw
 } from 'lucide-react';
 import {
   socket,
@@ -31,6 +33,7 @@ import {
   deleteAuthUserApi,
   createSqliteBackupApi,
   listSqliteBackupsApi,
+  restoreBackupApi,
   fetchAuthSessionsApi,
   revokeAllSessionsApi,
   revokeSessionByJtiApi,
@@ -47,6 +50,8 @@ import {
 import type { CompanyConfig, TableConfig, MenuLine, Category } from '../types';
 import { ColorFigure } from './ui/ColorFigure';
 import { SodaIcon, type SodaIconName } from './ui/SodaIcons';
+import { FiscalSettingsPanel } from './FiscalSettingsPanel';
+import { CorrelativeResyncModal } from './CorrelativeResyncModal';
 
 export const SettingsModule: React.FC = () => {
   const {
@@ -68,11 +73,14 @@ export const SettingsModule: React.FC = () => {
     setRequireAuthConfig,
     lockVault,
     vaultIsLocalClient,
-    hasDefaultDemoPins
+    hasDefaultDemoPins,
+    currentUser
   } = useApp();
 
   const isLight = themeMode !== 'dark';
-  const [activeTab, setActiveTab] = useState<'company' | 'tables' | 'lines' | 'appearance' | 'security'>('company');
+  const isMasterTech = currentUser?.role === 'master_tech';
+  const [activeTab, setActiveTab] = useState<'company' | 'fiscal' | 'tables' | 'lines' | 'appearance' | 'security'>('company');
+  const [showPostRestoreResyncModal, setShowPostRestoreResyncModal] = useState(false);
 
   // Estado de Seguridad & Respaldos
   const [staffUsers, setStaffUsers] = useState<Array<{ id: string; name: string; role: StaffRole; isActive: boolean }>>([]);
@@ -231,6 +239,32 @@ export const SettingsModule: React.FC = () => {
       await loadSecurityData();
     } catch (err: any) {
       setSecError(err?.message || 'No se pudo crear el respaldo SQLite.');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async (fileName: string) => {
+    if (!isMasterTech) return;
+    if (
+      !window.confirm(
+        `¿Restaurar la base de datos desde "${fileName}"?\n\nSe creará automáticamente un respaldo previo de seguridad y se activará la Cuarentena Fiscal hasta resincronizar los correlativos SUNAT.`
+      )
+    ) {
+      return;
+    }
+    setSecBusy(true);
+    setSecError(null);
+    setSecMessage(null);
+    try {
+      const res = await restoreBackupApi(fileName);
+      setSecMessage(
+        `Base restaurada desde ${res.restoredFile} (backup previo: ${res.preRestoreBackup}). Completa la resincronización de correlativos.`
+      );
+      await loadSecurityData();
+      setShowPostRestoreResyncModal(true);
+    } catch (err: any) {
+      setSecError(err?.message || 'No se pudo restaurar el respaldo.');
     } finally {
       setSecBusy(false);
     }
@@ -527,7 +561,7 @@ export const SettingsModule: React.FC = () => {
   const totalCapacity = tablesConfig.reduce((acc, curr) => acc + (curr.capacity || 0), 0);
 
   return (
-    <div className={`flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col space-y-5 ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`w-full min-w-0 p-4 sm:p-6 flex flex-col space-y-5 ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Header */}
       <div className={`flex flex-wrap items-center justify-between gap-3 pb-4 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
         <div>
@@ -541,7 +575,7 @@ export const SettingsModule: React.FC = () => {
         </div>
 
         {/* Pestañas de Navegación Interna */}
-        <div className={`flex items-center p-1 rounded-2xl border ${isLight ? 'bg-slate-200/80 border-slate-300' : 'bg-slate-900 border-slate-800'}`}>
+        <div className={`flex flex-wrap items-center p-1 rounded-2xl border ${isLight ? 'bg-slate-200/80 border-slate-300' : 'bg-slate-900 border-slate-800'}`}>
           <button
             onClick={() => setActiveTab('company')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
@@ -555,6 +589,22 @@ export const SettingsModule: React.FC = () => {
             <Building2 className="w-4 h-4" />
             <span>Datos de la Empresa & OC</span>
           </button>
+
+          {isMasterTech && (
+            <button
+              onClick={() => setActiveTab('fiscal')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'fiscal'
+                  ? 'bg-amber-500 text-slate-950 shadow-md font-black'
+                  : isLight
+                  ? 'text-slate-700 hover:text-slate-900'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <FileCheck2 className="w-4 h-4" />
+              <span>Fiscal & SUNAT</span>
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('tables')}
@@ -641,16 +691,28 @@ export const SettingsModule: React.FC = () => {
               )}
             </div>
 
+            {!isMasterTech && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <b>Razón Social, RUC y Dirección Fiscal</b> están protegidos y solo pueden ser modificados por <b>Soporte Técnico (MASTER_TECH)</b>. Puedes editar tus datos comerciales (nombre de marca, teléfono, correo y notas).
+                </span>
+              </div>
+            )}
+
             <form onSubmit={handleSaveCompany} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-400 mb-1">Razón Social (Fiscal)</label>
+                  <label className="block text-xs font-bold text-slate-400 mb-1">
+                    Razón Social (Fiscal) {!isMasterTech && <span className="text-[10px] text-amber-600">(Solo Master)</span>}
+                  </label>
                   <input
                     type="text"
                     required
+                    disabled={!isMasterTech}
                     value={companyForm.businessName}
                     onChange={e => setCompanyForm({ ...companyForm, businessName: e.target.value })}
-                    className={`w-full p-2.5 rounded-xl text-xs font-bold border focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                    className={`w-full p-2.5 rounded-xl text-xs font-bold border focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-65 disabled:cursor-not-allowed ${
                       isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
                     }`}
                   />
@@ -672,16 +734,19 @@ export const SettingsModule: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-400 mb-1">RUC (11 dígitos)</label>
+                  <label className="block text-xs font-bold text-slate-400 mb-1">
+                    RUC (11 dígitos) {!isMasterTech && <span className="text-[10px] text-amber-600">(Solo Master)</span>}
+                  </label>
                   <div className="relative">
                     <CreditCard className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       type="text"
                       maxLength={11}
                       required
+                      disabled={!isMasterTech}
                       value={companyForm.ruc}
                       onChange={e => setCompanyForm({ ...companyForm, ruc: e.target.value.replace(/\D/g, '') })}
-                      className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs font-mono font-bold border focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                      className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs font-mono font-bold border focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-65 disabled:cursor-not-allowed ${
                         isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
                       }`}
                     />
@@ -705,15 +770,18 @@ export const SettingsModule: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-400 mb-1">Dirección del Local / Almacén</label>
+                <label className="block text-xs font-bold text-slate-400 mb-1">
+                  Dirección del Local / Domicilio Fiscal {!isMasterTech && <span className="text-[10px] text-amber-600">(Solo Master)</span>}
+                </label>
                 <div className="relative">
                   <MapPin className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="text"
                     required
+                    disabled={!isMasterTech}
                     value={companyForm.address}
                     onChange={e => setCompanyForm({ ...companyForm, address: e.target.value })}
-                    className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs font-bold border focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                    className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs font-bold border focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-65 disabled:cursor-not-allowed ${
                       isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-white'
                     }`}
                   />
@@ -826,6 +894,9 @@ export const SettingsModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* ================= PESTAÑA FISCAL & SUNAT (Exclusiva Soporte Técnico MASTER_TECH) ================= */}
+      {isMasterTech && activeTab === 'fiscal' && <FiscalSettingsPanel isLight={isLight} />}
 
       {/* ================= PESTAÑA 2: CONFIGURACIÓN DE MESAS ================= */}
       {activeTab === 'tables' && (
@@ -1462,9 +1533,22 @@ export const SettingsModule: React.FC = () => {
                             {new Date(b.createdAt).toLocaleString('es-PE')}
                           </div>
                         </div>
-                        <span className="font-mono text-[11px] font-black text-emerald-600 dark:text-emerald-400 shrink-0 ml-2">
-                          {(b.sizeBytes / 1024).toFixed(1)} KB
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0 ml-2">
+                          <span className="font-mono text-[11px] font-black text-emerald-600 dark:text-emerald-400">
+                            {(b.sizeBytes / 1024).toFixed(1)} KB
+                          </span>
+                          {isMasterTech && (
+                            <button
+                              type="button"
+                              disabled={secBusy}
+                              onClick={() => void handleRestoreBackup(b.fileName)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[10px] font-black inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restaurar</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1657,7 +1741,14 @@ export const SettingsModule: React.FC = () => {
                   <option value="AUTH_LOCKOUT">Bloqueo fuerza bruta</option>
                   <option value="STAFF_PIN_CHANGED">Cambio de PIN</option>
                   <option value="ROLE_DENIED">Acceso denegado (403)</option>
-                  <option value="BACKUP_CREATED">Respaldo creado</option>
+                  <option value="BACKUP_CREATED">Respaldo manual creado</option>
+                  <option value="BACKUP_AUTO_CASH_CLOSE">Respaldo automático Caja Z</option>
+                  <option value="BACKUP_RESTORED">Restauración de respaldo</option>
+                  <option value="FISCAL_CONFIG_UPDATED">Cambio parámetros fiscales</option>
+                  <option value="FISCAL_SERIES_UPDATED">Cambio series SUNAT</option>
+                  <option value="FISCAL_CORRELATIVE_RESYNCED">Resincronización correlativos</option>
+                  <option value="CPE_EMITTED">Emisión CPE / Ticket</option>
+                  <option value="CPE_VOIDED_NC">Anulación con Nota de Crédito</option>
                 </select>
               </div>
             </div>
@@ -1914,6 +2005,16 @@ export const SettingsModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      <CorrelativeResyncModal
+        isOpen={showPostRestoreResyncModal}
+        onClose={() => setShowPostRestoreResyncModal(false)}
+        onResynced={() => {
+          setSecMessage('Cuarentena fiscal levantada y correlativos resincronizados correctamente.');
+          void loadSecurityData(auditFilter);
+        }}
+        canEditFiscal={isMasterTech}
+      />
     </div>
   );
 };

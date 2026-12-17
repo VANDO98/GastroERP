@@ -76,7 +76,7 @@ export const PurchasesModule: React.FC = () => {
   };
 
   return (
-    <div className={'flex-1 overflow-y-auto p-3 sm:p-6 flex flex-col items-center ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
+    <div className={'w-full min-w-0 p-3 sm:p-6 flex flex-col items-center ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
       <div className={'w-full max-w-md rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col gap-4 border ' + (isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800')}>
         
         {/* Header móvil */}

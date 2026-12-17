@@ -1,88 +1,120 @@
-# 🍽️ GastroERP — POS, KDS, Inventario FIFO, App Móvil, Reportes Inteligentes y Bóveda SQLCipher
+# 🍽️ GastroERP — POS, KDS, Inventario FIFO, Facturación Electrónica SUNAT, App Móvil & Bóveda SQLCipher
 
-> **Plataforma Integral de Punto de Venta (POS), Pantalla de Cocina/Barra (KDS), Interfaz Móvil & App Android, Recetas BOM con Presentaciones de Servido, Inventario Valorizado FIFO, Reportes Gerenciales (BCG / ABC / ROP) y Seguridad Cifrada con SQLCipher 4 y WebSockets.**
+> **Plataforma Integral de Punto de Venta (POS), Pantalla de Cocina/Barra (KDS), Facturación Electrónica SUNAT (APISUNAT v3 Offline-First), Carga Masiva Excel, Interfaz Móvil & App Android, Recetas BOM con Presentaciones de Servido, Inventario Valorizado FIFO, Reportes Gerenciales (BCG / ABC / ROP) y Seguridad Cifrada con SQLCipher 4 y RBAC de 5 Roles (incluyendo `MASTER_TECH`).**
 
 ---
 
 ## 🌟 Descripción General
 
-**GastroERP** es una solución *open-source*, **local-first** y dirigida 100 % por base de datos para restaurantes, fuentes de soda, juguerías, cafeterías, heladerías y pastelerías.
+**GastroERP** es una solución *open-source*, **local-first** y dirigida 100 % por base de datos para restaurantes, fuentes de soda, juguerías, cafeterías, heladerías y pastelerías en Perú.
 
-Toda la operación —mesas, zonas, líneas de carta, categorías, recetas finales, subrecetas base, presentaciones de servido, insumos, presentaciones de compra, toppings, ventas, turnos de caja y bitácora de auditoría— se almacena en **SQLite cifrado con SQLCipher 4** (`data/erp_database.sqlite`), sincronizando cambios en tiempo real entre caja, barra y salón mediante **Socket.io**.
+Toda la operación —mesas, zonas, líneas de carta, categorías, recetas finales, subrecetas base, presentaciones de servido, insumos, presentaciones de compra, toppings, ventas, turnos de caja, comprobantes electrónicos (`00`, `01`, `03`, `07`, `08`, `09`), caché de padrón SUNAT/RENIEC y bitácora de auditoría— se almacena en **SQLite cifrado con SQLCipher 4** (`data/erp_database.sqlite`), sincronizando cambios en tiempo real entre caja, barra y salón mediante **Socket.io**.
 
 > **¿Cómo funciona al clonar este repositorio público?**  
-> El archivo `.gitignore` excluye por completo `data/`, `.env`, `*.sqlite*`, `vault.key.json`, respaldos y artefactos compilados (`dist/`, `dist-apk/`, `*.apk`). Además, los archivos iniciales en `src/data/initial*.ts` están vacíos por diseño (cero recetas ni insumos quemados en código). Quien clone el proyecto parte con una base 100 % en blanco: al iniciar por primera vez define **su propia Contraseña Maestra**, genera **su propia bóveda cifrada SQLCipher**, recibe **su propio Código de Emergencia** y solo se crean los 4 perfiles base de acceso (`1234`, `2222`, `3333`, `4444`) para ingresar y cargar su catálogo real.
+> El archivo `.gitignore` excluye por completo `data/`, `.env`, `*.sqlite*`, `vault.key.json`, `Documentacion Apisunat/`, respaldos y artefactos compilados (`dist/`, `dist-apk/`, `*.apk`). Además, los archivos iniciales en `src/data/initial*.ts` están vacíos por diseño (cero recetas ni insumos quemados en código). Quien clone el proyecto parte con una base 100 % en blanco: al iniciar por primera vez define **su propia Contraseña Maestra**, genera **su propia bóveda cifrada SQLCipher**, recibe **su propio Código de Emergencia** y se siembran los usuarios iniciales para configurar el local, cargar catálogos (manualmente o vía plantillas Excel `.xlsx`) y conectar opcionalmente APISUNAT.
 
 ---
 
 ## 🚀 Módulos del Sistema
 
-### 1. 🛒 POS Salón & Caja
-- **Apertura Obligatoria de Caja:** bloquea el envío de comandas y cobros cuando no hay un turno abierto en **Historial de Ventas & Caja Z** (validado en UI, contexto y backend `400 CASH_SHIFT_CLOSED`).
-- **Salón, Unir Mesas y Traslado Seguro:** mapa visual por zonas (`Salón`, `Terraza`, `Barra`, `Para Llevar`), unión temporal de mesas con liberación automática al cobrar y traslado de cuenta entre mesas libres con advertencia si la mesa origen está unida.
-- **Modo 86 por Producto:** pausa y reactivación inmediata de platos agotados durante el turno desde el POS sin editar recetas (`PATCH /api/menu-config/products/:productId/active`).
-- **Presentaciones de Servido con Multiplicador BOM:** cada producto admite presentaciones (`Vaso`, `Jarra 1/2 Lt`, `Jarra 1 Lt`, `Plato`, `Para llevar`, etc.) con **multiplicador proporcional de insumos (`bomMultiplier`)** que ajusta en tiempo real el descuento de Kárdex FIFO y el *Food Cost*, acompañado de ilustraciones dinámicas escaladas por tipo y tamaño (`plato`, `vaso`, `jarra`, `llevar`).
-- **Ranuras Variables, Toppings Maestros y Exclusiones:** selección de variantes vinculadas únicamente a categorías habilitadas como variables, toppings con costo adicional y modificadores de exclusión sin descuento de inventario (ej. *Sin Azúcar*).
-- **Cobros y Documentos:** pre-cuenta, división de cuenta y registro validado de **Efectivo**, **Yape/Plin**, **Tarjeta** o **Pago Mixto** (verificación exacta de desglose en servidor).
+### 1. 🧾 Facturación Electrónica SUNAT (`APISUNAT v3` — Offline-First)
+Módulo fiscal dedicado (`BillingModule.tsx`, `server/billing/*`), separado del flujo rápido de mozo/almacén y gobernado por el rol técnico **`MASTER_TECH`**:
 
-### 2. 📱 Interfaz Móvil Dedicada & App Android (`MobileAppShell` + `android-app/`)
-- Vista táctil enfocada exclusivamente en **POS** y **KDS Barra**, manteniendo ilustraciones `Colorfigures` de mesas/vasos y tipografía legible para celulares.
-- Cargada bajo demanda mediante `React.lazy` + `Suspense`, reduciendo el bundle principal de escritorio a `384.83 kB`.
-- Proyecto nativo Android en `android-app/` (Kotlin/WebView LAN) para generar el APK en red local (`dist-apk/` ignorado por Git).
+- **Modos Operativos de Caja:**
+  - `INTERNAL_ONLY` (`NullProvider`): emite **Notas de Venta (`00`)** internas sin envío a SUNAT.
+  - `HYBRID`: permite emitir Notas de Venta (`00`) canjeables luego a Boleta/Factura, o emitir directamente Boleta (`03`) / Factura (`01`).
+  - `FISCAL_STRICT`: exige emisión fiscal electrónica en todo cobro.
+- **Regímenes Tributarios del Emisor (`taxRegime`):**
+  - **Régimen General / MYPE Tributario / RER (`GENERAL`):** IGV **18 %**.
+  - **MYPE Restaurantes 2026 (`MYPE_RESTAURANTE` — Ley 31556 / 32387):** IGV **10.50 %**.
+  - **Nuevo RUS (`NRUS`):** **0 % IGV** en ventas (`tipo_operacion: 0113` en Boletas electrónicas, sin desglose de IGV en detalle de tickets ni en reportes de ventas, sin habilitar Facturas).
+  - La tasa y el régimen configurados impactan de manera consistente el cálculo en `taxCalculator.ts`, el cobro en POS (`AppContext.tsx`), el detalle en **Ventas & Caja**, el ticket térmico 80mm y los **Reportes** (pantalla, Excel y PDF).
+- **Afectación Tributaria por Producto & Cortesías:**
+  - Cada producto/receta define su afectación tributaria (`10` Gravado, `20` Exonerado, `30` Inafecto), configurable desde el editor de recetas y en la plantilla de carga masiva Excel (`1_Recetas_Ficha`).
+  - Opción **Cortesía / Operación Gratuita (`S/ 0.00`)** en el modal de cobro POS (cuando el switch `enableFreeAndExempt` está activo).
+- **Comprobantes, Anulaciones, Canje y Reemisión:**
+  - Emisión atómica con asignación correlativa transaccional en SQLite (`BillingOrchestrator.ts`) y cola automática de reintentos en segundo plano cada 60s para caídas temporales de internet (`BillingQueueWorker.ts`).
+  - **Canje de Nota de Venta (`00` → `03`/`01`)** sin duplicar órdenes ni volver a descontar Kárdex (`POST /api/billing/documents/:id/convert`).
+  - **Anulación y Reemisión (`void-and-reissue`):** previa validación por PIN de supervisor (`admin` o `master_tech`), emite Nota de Crédito (`07`), Comunicación de Baja (`voided`) o Resumen Diario (`daily-summary`), y abre/emite de inmediato el nuevo comprobante corregido.
+  - **Reintento y Verificación de Estado:** consulta directa a `/api/v3/status` de APISUNAT para confirmar aceptación SUNAT, descargar **PDF**, **XML**, **CDR** e imprimir ticket térmico **80mm** con **QR SVG** generado localmente (`src/lib/qrSvg.ts`).
+- **Módulos Fiscales Opcionales por *Feature Flags* (`MASTER_TECH`):**
+  Activables/desactivables mediante switches en **Configuración → Fiscal & SUNAT** (`FiscalSettingsPanel.tsx`):
+  1. **Operaciones Gratuitas y Exoneradas/Inafectas (`enableFreeAndExempt`)**
+  2. **Notas de Crédito (`07`) y Débito (`08`) (`enableCreditAndDebitNote`)**
+  3. **Facturación Corporativa / Detracciones / Cuotas Crédito (`enableCorporateBilling`)**
+  4. **Guías de Remisión Electrónica Remitente (`09`, serie API `T001`, `enableDispatchGuides`):** soporta creación directa desde una Boleta o Factura existente prellenando destinatario, ruta y `documentos_relacionados`.
+  5. **SIRE Bidireccional, Tipo de Cambio SBS e Importación de Compras SUNAT (`enableSireAndQueries`):** conciliación cruzada **SUNAT ↔ ERP** (`sireService.ts`) mostrando tanto documentos registrados en SUNAT pendientes en el ERP como facturas del ERP aún no reflejadas en SUNAT.
+- **Padrón Híbrido DNI/RUC + Caché Verificada SQLite (`fiscal_directory`):**
+  - Consulta integrada a **`apis.net.pe`** o **`apiperu.dev`** (token cifrado AES-256-GCM en `fiscal_config`), con almacenamiento en la tabla `fiscal_directory` (caché permanente para DNI y 90 días para RUC) para evitar consumo repetido de cuota externa y operar offline ante caídas de red.
+  - Sanitización estricta de dígitos y longitudes (`src/lib/docSanitizer.ts`: DNI 8 dígitos, RUC 11 dígitos) y protección anti-sobrescritura para no pisar nombres verificados por RENIEC/SUNAT con tipeo manual.
+  - **Autocompletado del RUC Emisor:** al ingresar un RUC de 11 dígitos en **Fiscal & SUNAT**, rellena automáticamente Razón Social, Nombre Comercial (si está vacío), Domicilio Fiscal y Ubigeo (6 dígitos).
+- **Control de Series, Backups Automáticos y Resincronización:**
+  - Series editables mientras `current_correlative === 0` para migraciones desde otro sistema.
+  - Generación automática de **respaldo cifrado** al cerrar cada turno de **Caja Z** (`backupService.ts`).
+  - Al restaurar una base de datos antigua (operación restringida a `MASTER_TECH`), activa bandera de **resincronización de correlativos** (`CorrelativeResyncModal.tsx`) para evitar colisiones o saltos frente a los últimos comprobantes ya enviados a SUNAT.
 
-### 3. ⏱️ KDS Pantalla de Barra en Tiempo Real
-- Recepción instantánea de comandas por WebSockets con indicador de meta operativa (`< 3 min`).
-- Control por estación, alternancia entre fruta fresca o pulpa congelada de rescate y modo **Solo visualización** automático para rol `Mozo`.
+### 2. 🛒 POS Salón & Caja
+- **Apertura Obligatoria de Caja:** bloquea el envío de comandas y cobros cuando no hay un turno abierto en **Ventas & Caja** (validado en UI, contexto y backend `400 CASH_SHIFT_CLOSED`).
+- **Salón, Unir Mesas y Traslado Seguro:** mapa visual por zonas (`Salón`, `Terraza`, `Barra`, `Para Llevar`), unión temporal de mesas con liberación automática al cobrar y traslado de cuenta entre mesas libres.
+- **Modo 86 por Producto:** pausa y reactivación inmediata de platos agotados durante el turno (`PATCH /api/menu-config/products/:productId/active`).
+- **Presentaciones de Servido con Multiplicador BOM:** cada producto admite presentaciones (`Vaso`, `Jarra 1/2 Lt`, `Jarra 1 Lt`, `Plato`, `Para llevar`, etc.) con **multiplicador proporcional de insumos (`bomMultiplier`)** que ajusta en tiempo real el descuento de Kárdex FIFO y el *Food Cost*, acompañado de ilustraciones dinámicas (`plato`, `vaso`, `jarra`, `llevar`).
+- **Cobros y Documentos:** pre-cuenta, división de cuenta, registro validado de **Efectivo**, **Yape/Plin**, **Tarjeta** o **Pago Mixto** y selección directa de **Nota de Venta (`00`)**, **Boleta (`03`)** o **Factura (`01`)** con búsqueda por padrón.
 
-### 4. 📋 Recetas (BOM) & Subrecetas Base
-- Arquitectura modularizada en `src/components/recipes/` y helpers puros de escandallo en `src/lib/ingredientHelpers.ts`.
-- Recetas finales y subrecetas semielaboradas (`SUB-xxx`) con separación de insumos comestibles y descartables de despacho, *Food Cost* neto/total en vivo e infografía isométrica `<ColorFigure />`.
+### 3. 💵 Ventas & Caja (`SalesHistoryModule.tsx`)
+- **Vista Diferenciada por Rol:** los cajeros y mozos ven el historial limpio (ticket, hora local, mesa/canal, método de pago, resumen de ítems, estado SUNAT del comprobante y venta total), manteniendo ocultos **COGS**, **Ganancia S/** y **Food Cost %** para `admin` y `master_tech`.
+- **Acciones Rápidas de Comprobante en Lista:** botones directos para abrir **PDF oficial**, reimprimir ticket **80mm**, **Canjear CPE** (`00` → `03`/`01`) o **Modificar (PIN)** (anular y reemitir sin entrar al módulo fiscal completo).
+- **Filtros en Hora Local y Scroll Global:** cálculo de fechas **Hoy**, **Ayer**, **Últimos 7 días**, **Este mes** y **Personalizado** en calendario local (evitando desfases UTC después de las 19:00 en Perú) y desplazamiento general fluido en toda la ventana.
 
-### 5. 📦 Inventario Maestro, Presentaciones, Producción & Kárdex Valorizado (FIFO)
-- Vista rápida lateral (*Quick Drawer*) y editor completo de insumos con presentaciones de compra, costo mínimo/máximo/promedio ponderado, unidad de control, categoría con herencia de *Lead Time* y vida útil.
-- Motor FIFO puro en `src/lib/fifoEngine.ts` para descuento cronológico por lotes tanto en insumos directos como en subrecetas.
-- Órdenes de producción y rescate de fruta (`ProductionWasteModule` modularizado en `src/components/production/`), registro de mermas operativas, compras rápidas, facturas ERP, órdenes de compra (OC) y proveedores.
+### 4. 📊 Carga Masiva por Excel (`.xlsx`)
+- Generación de **plantillas Excel descargables con formato profesional** (`BulkExcelImportModal.tsx` y `bulkCatalogMapper.ts`):
+  - **Insumos:** categorías, unidad, stock mínimo/máximo, afectación IGV en compras y presentaciones de compra.
+  - **Recetas (BOM):** líneas, categorías, precio de venta, afectación tributaria SUNAT (`10`/`20`/`30`), ficha técnica de insumos (`1_Recetas_Ficha`) y presentaciones de servido (`bomMultiplier`).
+  - Encabezados con leyenda visual e indicadores en rojo/`*` para campos obligatorios, validación previa antes de persistir y soporte para sobrescribir o conservar filas de ejemplo.
 
-### 6. 📈 Reportes Inteligentes & Exportación Multi-formato
-- **Ventas & Ingeniería de Menú (Matriz BCG Gastronómica):** P&L con COGS FIFO real, IGV, arqueo Caja Z, canales, franjas horarias y clasificación (**Estrella**, **Caballito**, **Rompecabezas**, **Perro**) con leyenda explicativa.
-- **Demanda (ABC) & Stock Mínimo (ROP):** cálculo de punto de reposición y stock máximo saludable usando nivel de servicio `Z`, *Lead Time* y vida útil (heredable por categoría o editable por insumo).
-- **Inventario FIFO & Mermas** y **Compras, Proveedores & IGV**, exportables en desplegable a **Excel (`.xlsx`)**, **CSV plano** y **PDF imprimible**.
+### 5. 📱 Interfaz Móvil Dedicada & App Android (`MobileAppShell` + `android-app/`)
+- Vista táctil enfocada en **POS** y **KDS Barra**, manteniendo ilustraciones `Colorfigures` de mesas/vasos y tipografía legible para celulares, cargada bajo demanda con `React.lazy` + `Suspense`.
+- Proyecto nativo Android en `android-app/` (Kotlin/WebView LAN) para compilar el APK en red local (`dist-apk/` ignorado por Git).
+
+### 6. ⏱️ KDS Pantalla de Barra, Recetas BOM, Inventario FIFO & Reportes Inteligentes
+- **KDS Barra:** recepción instantánea por WebSockets con indicador `< 3 min`, filtro por estación, alternancia fruta fresca / pulpa de rescate y modo **Solo visualización** para `Mozo`.
+- **Recetas (BOM) & Subrecetas Base:** modularizadas en `src/components/recipes/` y `src/lib/ingredientHelpers.ts` con separación de comestibles y descartables, *Food Cost* en vivo e infografía `<ColorFigure />`.
+- **Inventario Maestro & Kárdex FIFO:** lotes cronológicos puros en `src/lib/fifoEngine.ts`, mermas, órdenes de producción (`src/components/production/`), compras rápidas, facturas ERP, órdenes de compra y proveedores.
+- **Reportes Gerenciales (`ReportsModule.tsx`):** **Ventas & Ingeniería de Menú (Matriz BCG)**, **Demanda ABC & Punto de Reposición (ROP)**, **Inventario FIFO & Mermas** y **Compras, Proveedores & IGV**, exportables a **Excel (`.xlsx`)**, **CSV** y **PDF imprimible** respetando el régimen tributario activo.
 
 ---
 
-## 🔐 Seguridad, Bóveda SQLCipher y Auditoría
+## 🔐 Seguridad, Bóveda SQLCipher y Matriz RBAC
 
-- **Cifrado en Reposo (*Envelope Encryption*):** `better-sqlite3-multiple-ciphers` (**SQLCipher 4**) cifra la base en disco con una clave aleatoria de 256 bits (**DEK**), envuelta en `data/vault.key.json` en dos ranuras (`scrypt` + `AES-256-GCM`):
-  - **Contraseña Maestra:** uso diario y rotación local sin re-cifrar registros.
-  - **Código de Emergencia:** clave criptográfica generada una sola vez, con sanitización estricta al imprimir desde `VaultUnlockScreen`.
-- **Bóveda Sellada en Arranque:** tras iniciar el servidor Node, todas las rutas `/api/*` responden `503 VAULT_LOCKED` hasta que se desbloquea la bóveda en RAM desde `localhost`. Cuenta con bloqueo anti-fuerza bruta progresivo al tercer fallo (`429` + `lockedOutSeconds`).
-- **Acceso Usuario + PIN & Sesiones `HttpOnly`:** selector por usuario + PIN (`4–8` dígitos) sin colisiones aunque dos trabajadores compartan PIN, *rate-limit* independiente por cuenta e IP (`429 + Retry-After`), cookies `HttpOnly; SameSite=Strict` y revocación individual por `JTI` o en lote con desconexión inmediata por WebSocket.
-- **Validación Estricta y Bitácora Operativa (`auditLogger.ts`):**
-  - Validadores dedicados (`validators.ts` y `CashShiftPanel.tsx`) para apertura/cierre de caja Z, movimientos de caja chica, desglose exacto de pagos mixtos, mermas y lotes FIFO de insumos.
-  - Bitácora *append-only* con trazabilidad de seguridad (`VAULT_*`, `AUTH_*`, `ROLE_DENIED`, `BACKUP_CREATED`) y eventos operativos (`CASH_SHIFT_OPENED`, `CASH_SHIFT_CLOSED`, `ORDER_CREATED`, `WASTE_RECORDED`, `INGREDIENTS_SYNCED`), validados en **`17/17` pruebas de `security_audit_smoke.ts`**.
+- **Cifrado en Reposo (*Envelope Encryption*):** `better-sqlite3-multiple-ciphers` (**SQLCipher 4**) cifra la base en disco con una DEK aleatoria de 256 bits, envuelta en `data/vault.key.json` en dos ranuras (`scrypt` + `AES-256-GCM`) para **Contraseña Maestra** y **Código de Emergencia**.
+- **Bóveda Sellada en Arranque:** todas las rutas `/api/*` responden `503 VAULT_LOCKED` hasta desbloquear en RAM desde `localhost`, con bloqueo anti-fuerza bruta progresivo al tercer fallo (`429` + `lockedOutSeconds`).
+- **Separación Estricta Negocio vs. Soporte Técnico (`MASTER_TECH`):**
+  - El `admin` (dueño) gestiona catálogo, inventario, personal, reportes, emisión/anulación de comprobantes y datos comerciales básicos (`nombre comercial`, `teléfono`, `correo`, `notas`), pero **no puede** alterar RUC, Razón Social, Domicilio Fiscal, Régimen Tributario, Series, Credenciales APISUNAT/Padrón, switches fiscales ni restaurar backups (`403 Forbidden`).
+  - Los secretos (`api_token`, `padron_token`) se cifran con AES-256-GCM en `vaultService.ts` y nunca viajan en texto plano al navegador (solo valores enmascarados tipo `••••89AF`).
+- **Bitácora Inmutable (`auditLogger.ts`):** registra eventos de seguridad, cambios fiscales (`FISCAL_CONFIG_UPDATED`), emisiones/anulaciones SUNAT, aperturas/cierres de Caja Z y movimientos de inventario, verificados por `server/scripts/security_audit_smoke.ts`.
 
-### Matriz de Roles RBAC (UI + Backend `requireRoles`)
+### Matriz de Roles RBAC (UI + Backend `requirePermission` / `requireRoles`)
 
-| Módulo / Acción operativa | 👑 Admin | 💵 Caja | 🧑‍🍳 Mozo | 🥤 Barra |
-| :--- | :---: | :---: | :---: | :---: |
-| **POS — Tomar pedidos, enviar a barra (con caja abierta), pre-cuenta** | ✅ | ✅ | ✅ | ❌ |
-| **POS — Cobrar cuenta / Anular ítems ya enviados a barra** | ✅ | ✅ | ❌ | ❌ |
-| **POS — Modo 86 (pausar/reactivar platos agotados)** | ✅ | ✅ | ❌ | ✅ |
-| **KDS Barra — Ver cola de preparación** | ✅ | ✅ | 👀 *(solo ver)* | ✅ |
-| **KDS Barra — Despachar ítems / Deshacer / Cambiar pulpa** | ✅ | ✅ | ❌ | ✅ |
-| **Historial de Ventas & Caja Z (turnos, movimientos, arqueo)** | ✅ | ✅ | ❌ | ❌ |
-| **Producción, Mermas & Stock Mínimo operativo** | ✅ | ✅ | ❌ | ✅ |
-| **Compras Rápidas (Móvil) y Facturas de Compra** | ✅ | ✅ | ❌ | ❌ |
-| **Recetas BOM, Toppings, Combos, Insumos, Kárdex, OC, Proveedores** | ✅ | ❌ | ❌ | ❌ |
-| **Reportes Inteligentes (BCG, ABC/ROP, Rentabilidad)** | ✅ | ❌ | ❌ | ❌ |
-| **Configuración, Usuarios/PINs, Bóveda SQLCipher, Sesiones, Backups** | ✅ | ❌ | ❌ | ❌ |
+| Módulo / Acción operativa | 🛠️ Master Tech | 👑 Admin | 💵 Caja | 🧑‍🍳 Mozo | 🥤 Barra |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **POS — Tomar pedidos y enviar a barra (con caja abierta)** | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **POS — Cobrar cuenta / Emitir Boleta, Factura o Nota de Venta** | ✅ | ✅ | ✅ | ❌ | ❌ |
+| **POS — Modo 86 (pausar/reactivar platos agotados)** | ✅ | ✅ | ✅ | ❌ | ✅ |
+| **KDS Barra — Ver cola / Despachar ítems / Cambiar pulpa** | ✅ | ✅ | ✅ *(ver)* | 👀 *(ver)* | ✅ |
+| **Ventas & Caja — Historial completo con COGS, Ganancia y Márgenes** | ✅ | ✅ | ❌ *(oculto)* | ❌ *(oculto)* | ❌ |
+| **Ventas & Caja — Descargar PDF, 80mm, Canjear CPE y Modificar (PIN)** | ✅ | ✅ | ✅ | ❌ | ❌ |
+| **Facturación SUNAT — Ver panel CPE, Notas de Crédito/Débito, GRE y SIRE** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **Producción, Mermas & Compras Rápidas** | ✅ | ✅ | ✅ *(compras)* | ❌ | ✅ *(prod.)* |
+| **Recetas BOM, Carga Masiva Excel, Toppings, Combos, Insumos, Kárdex, OC** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **Reportes Inteligentes (BCG, ABC/ROP, Rentabilidad, Compras)** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **Configuración — Datos comerciales básicos y Usuarios/PINs operativos** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **Configuración — RUC, Razón Social, Régimen, Series, API SUNAT/Padrón, Switches y Restaurar Backups** | ✅ | ❌ *(oculto / 403)* | ❌ | ❌ | ❌ |
 
 ---
 
 ## 🎨 Experiencia Visual & `Colorfigures`
 
 - **Temas Activos:** **Modo Día (`light`)** y **Modo Papel & Tinta (`paper`)** con tipografía `Bricolage Grotesque` + `DM Mono` y **5 paletas frutales dinámicas** (`Papaya`, `Mango`, `Menta`, `Arándano`, `Chicha`).
-- **Modo Nocturno (`dark`):** su selección está temporalmente **desactivada** en barra superior, shell móvil y Ajustes conservando intacto su código y clases CSS en el proyecto.
+- **Modo Nocturno (`dark`):** su selección está temporalmente **desactivada** en barra superior, shell móvil y Ajustes conservando intacto su código en el proyecto.
 - **Widgets e Iconografía (`SodaIcons` + `ColorFigure`):** `foodCostCup`, `blenderTimer`, `sodaTable` y `cupSizes`.
 
 ---
@@ -91,47 +123,65 @@ Toda la operación —mesas, zonas, líneas de carta, categorías, recetas final
 
 | Capa | Tecnología | Propósito |
 | :--- | :--- | :--- |
-| **Frontend** | React 19 + TypeScript + Vite 8 | Interfaz modular con carga diferida (`React.lazy`) y tipado estricto |
-| **Estilos & Visualización** | Tailwind CSS 3 + Motor `Colorfigures` | Temas Día / Papel & Tinta, paletas frutales e ilustraciones SVG 3D |
-| **Backend** | Node.js + Express 5 | Enrutadores modulares por dominio, RBAC, sesiones `HttpOnly` y anti-CSRF |
-| **Tiempo Real** | Socket.io 4 | Sincronización POS/KDS y expulsión instantánea de sesiones revocadas |
-| **Base de Datos & Cifrado** | SQLCipher 4 (`better-sqlite3-multiple-ciphers`, WAL) | Almacenamiento ACID cifrado en disco + *Envelope Encryption* en RAM |
-| **Calidad & Seguridad** | `oxlint` + Smoke Test E2E | Linting estático y batería automatizada de seguridad (`17/17`) |
+| **Frontend** | React 19 + TypeScript + Vite 8 | Interfaz modular responsive con `React.lazy` y tipado estricto |
+| **Estilos & Visualización** | Tailwind CSS 3 + Motor `Colorfigures` | Temas Día / Papel & Tinta, paletas frutales, QR SVG e ilustraciones 3D |
+| **Backend** | Node.js + Express 5 | Enrutadores modulares por dominio, RBAC + permisos granulares, sesiones `HttpOnly` |
+| **Facturación & Padrón** | APISUNAT v3 + `apis.net.pe` / `apiperu.dev` | Emisión CPE (`01/03/07/08/09`), cola de reintentos, SIRE y caché de padrón |
+| **Tiempo Real** | Socket.io 4 | Sincronización POS/KDS/Caja, estado de documentos SUNAT y revocación de sesiones |
+| **Base de Datos & Cifrado** | SQLCipher 4 (`better-sqlite3-multiple-ciphers`, WAL) | Almacenamiento ACID cifrado en disco + *Envelope Encryption* AES-256-GCM |
+| **Calidad & Seguridad** | `oxlint` + `security_audit_smoke.ts` | Linting estático y batería E2E automatizada de seguridad, RBAC y facturación |
 
 ---
 
-## ⚙️ Arquitectura del Proyecto (Fase 1 Modularizada)
+## ⚙️ Arquitectura del Proyecto
 
 ```
 ├── android-app/                             # App nativa Android (WebView táctil para POS / KDS en LAN)
 ├── data/                                    # Persistencia local cifrada (.gitignore, privada por instalación)
 │   ├── erp_database.sqlite                  # Base de datos cifrada SQLCipher 4
 │   ├── vault.key.json                       # Sobres AES-256-GCM (Contraseña Maestra + Código de Emergencia)
-│   └── backups/                             # Respaldos cifrados generados con VACUUM INTO
+│   └── backups/                             # Respaldos cifrados manuales y automáticos al cierre de Caja Z
+├── docs/                                    # Guías internas de despliegue LAN y migración de bóveda
 ├── scripts/
 │   ├── iniciar-gastroerp.ps1                # Lanzador Windows (puertos, salud /api/vault/status y logs)
 │   └── detener-gastroerp.ps1                # Cierre limpio de procesos locales
 ├── server/
-│   ├── auth/authService.ts                  # Hash scrypt de PINs, sesiones HttpOnly y cookies
+│   ├── auth/
+│   │   ├── authService.ts                   # Hash scrypt de PINs, sesiones HttpOnly y verificación de PIN supervisor
+│   │   └── permissions.ts                   # Matriz RBAC de 5 roles y middleware requirePermission()
+│   ├── billing/
+│   │   ├── adapters/
+│   │   │   ├── ApiSunatAdapter.ts           # Cliente REST APISUNAT v3 (/documents, /voided, /daily-summary, /status)
+│   │   │   └── NullProvider.ts              # Modo interno sin conexión SUNAT
+│   │   ├── BillingOrchestrator.ts           # Asignación atómica de series, emisión, canje y void-and-reissue
+│   │   ├── BillingQueueWorker.ts            # Worker cada 60s para reintentos offline de PENDING_SEND
+│   │   ├── dispatchService.ts               # Guías de Remisión Remitente (09) vinculadas a Boleta/Factura
+│   │   ├── padronService.ts                 # Consulta híbrida DNI/RUC + caché SQLite fiscal_directory (incluye Ubigeo)
+│   │   ├── sireService.ts                   # Conciliación SIRE bidireccional (SUNAT ↔ ERP), TC SBS y compras SUNAT
+│   │   ├── taxCalculator.ts                 # Desglose preciso por régimen (18%, 10.5%, 0%) y afectación (10/20/30)
+│   │   └── types.ts                         # Contratos IBillingProvider y DTOs fiscales
 │   ├── db/
-│   │   ├── database.ts                      # Apertura SQLCipher en RAM, migración atómica y esquema SQLite
+│   │   ├── database.ts                      # Apertura SQLCipher en RAM, migraciones idempotentes y esquema completo
 │   │   ├── seed.ts                          # Inicialización vacía de tablas operativas
 │   │   └── seed_linked_subrecipes.ts        # Utilidad opcional de sembrado de subrecetas
 │   ├── routes/
 │   │   ├── api.ts                           # Orquestador principal de enrutadores /api/*
+│   │   ├── billing.ts                       # Emisión CPE, canje, anulación/reemisión, padrón, GRE y SIRE
+│   │   ├── fiscalAdmin.ts                   # Configuración fiscal, series, flags, test de conexión y resincronización
 │   │   ├── httpHelpers.ts                   # Middlewares RBAC/sesión, IPs, sockets y mappers
-│   │   ├── security.ts                      # Auth, sesiones JTI, usuarios, bitácora y backups
 │   │   ├── pos.ts                           # Menú, Modo 86, mesas, órdenes POS y KDS
 │   │   ├── inventory.ts                     # Insumos, categorías, compras, mermas, producción y toppings
-│   │   └── reports.ts                       # Bootstrap consolidado, empresa y turnos de Caja Z
+│   │   ├── reports.ts                       # Bootstrap consolidado, empresa y turnos de Caja Z
+│   │   └── security.ts                      # Auth, sesiones JTI, usuarios, bitácora y backups
 │   ├── scripts/
 │   │   ├── migrate_to_sqlcipher.ts          # Migración CLI manual a SQLCipher
-│   │   └── security_audit_smoke.ts          # Batería E2E de cifrado, RBAC, validadores y auditoría (17/17)
+│   │   └── security_audit_smoke.ts          # Batería E2E de bóveda, RBAC, validadores, auditoría y facturación
 │   ├── security/
-│   │   ├── auditLogger.ts                   # Bitácora inmutable (seguridad + eventos operativos)
+│   │   ├── auditLogger.ts                   # Bitácora inmutable (seguridad, cambios fiscales y operación)
+│   │   ├── backupService.ts                 # Respaldos cifrados manuales y automáticos al cierre de turno
 │   │   ├── rateLimiter.ts                   # Bloqueo temporal progresivo anti fuerza bruta
 │   │   ├── validators.ts                    # Validadores estrictos (órdenes mixtas, caja Z, lotes, mermas)
-│   │   └── vaultService.ts                  # Envelope Encryption (scrypt + AES-256-GCM) y rotación de clave
+│   │   └── vaultService.ts                  # Envelope Encryption (scrypt + AES-256-GCM) y cifrado de tokens API
 │   └── index.ts                             # Servidor Express + Socket.io + rutas /api/vault/* (puerto 3080)
 ├── src/
 │   ├── components/
@@ -139,19 +189,29 @@ Toda la operación —mesas, zonas, líneas de carta, categorías, recetas final
 │   │   ├── pos/                             # PosCartSummaryPanel, PosProductCustomizeModal, PosMergeTablesModal
 │   │   ├── production/                      # ProductionHistoryTab, ProductionWastesTab, ProductionDetailModals
 │   │   ├── recipes/                         # RecipeCreateModal, RecipeEditModal, ServingOptionsSection
-│   │   └── ...                              # Módulos principales, VaultUnlockScreen, PinLockScreen, SettingsModule
+│   │   ├── BillingModule.tsx                # Módulo de Facturación Electrónica, cola de incidencias y canjes
+│   │   ├── BillingExtraPanels.tsx           # Paneles de Guías GRE (09) y Conciliación SIRE + TC SBS
+│   │   ├── BillingReceiptModal.tsx          # Previsualización e impresión térmica 80mm con QR SVG
+│   │   ├── BulkExcelImportModal.tsx         # Generador y cargador masivo de plantillas Excel (.xlsx)
+│   │   ├── CorrelativeResyncModal.tsx       # Asistente de resincronización de series post-restauración
+│   │   ├── FiscalSettingsPanel.tsx          # Configuración Fiscal & SUNAT, Padrón y Switches (solo MASTER_TECH)
+│   │   ├── SalesBillingModals.tsx           # Modales rápidos de Canje CPE y Anulación/Reemisión con PIN
+│   │   └── ...                              # PosModule, SalesHistoryModule, ReportsModule, SettingsModule, etc.
 │   ├── context/
-│   │   ├── AppContext.tsx                   # Provider unificado de estado y WebSockets
+│   │   ├── AppContext.tsx                   # Provider unificado de estado, tasa fiscal efectiva y WebSockets
 │   │   ├── appContextCore.ts                # Contrato tipado y hook retrocompatible useApp()
 │   │   └── domainContexts.ts                # Hooks por dominio (POS, Inventario, Catálogo, Caja Z, Seguridad, Tema)
 │   ├── data/                                # Estructuras iniciales vacías (initial*.ts, sin datos hardcodeados)
 │   ├── lib/
+│   │   ├── analyticsEngine.ts               # Motores BCG, ABC/ROP, FIFO y cálculo tributario por régimen
+│   │   ├── bulkCatalogMapper.ts             # Mapeo y validación de plantillas Excel de insumos y recetas
+│   │   ├── deviceMode.ts                    # Detección de modo escritorio vs. app móvil
+│   │   ├── docSanitizer.ts                  # Validación y limpieza estricta de DNI, RUC y documentos
 │   │   ├── fifoEngine.ts                    # Motor puro de descuento FIFO para insumos y subrecetas
 │   │   ├── ingredientHelpers.ts             # Escandallo BOM, SKU correlativo, Food Cost y Colorfigures data
-│   │   ├── servingHelpers.ts                # Multiplicadores BOM y figuras dinámicas por presentación
-│   │   ├── deviceMode.ts                    # Detección de modo escritorio vs. app móvil
-│   │   ├── analyticsEngine.ts               # Motores BCG, ABC/ROP y análisis FIFO
+│   │   ├── qrSvg.ts                         # Generador local de códigos QR SVG sin dependencias externas
 │   │   ├── reportExporter.ts                # Exportación Excel (.xlsx), CSV plano y PDF
+│   │   ├── servingHelpers.ts                # Multiplicadores BOM y figuras dinámicas por presentación
 │   │   └── colorfigures/                    # Motor SVG isométrico y paletas frutales
 │   └── services/apiService.ts               # Cliente REST (credentials: include + X-Requested-With)
 ├── Iniciar-GastroERP.bat                    # Acceso directo en Windows para iniciar el ERP
@@ -179,27 +239,21 @@ npm run server
 npm run dev
 ```
 
-Al abrir `http://localhost:5180` por primera vez, define tu **Contraseña Maestra** (≥ 10 caracteres), imprime o guarda el **Código de Emergencia**, inicia sesión con **Administrador** (PIN inicial `1234`) y actualiza los PINs desde **Configuración → Seguridad & Respaldos**.
+Al abrir `http://localhost:5180` por primera vez:
+1. Define tu **Contraseña Maestra** (≥ 10 caracteres) y guarda el **Código de Emergencia**.
+2. Inicia sesión con **Administrador** (`1234`) o **Soporte Técnico Master** (`999999`) y actualiza de inmediato los PINs desde **Configuración → Seguridad & Respaldos**.
 
 ---
 
-## 🏪 ¿Cómo pasar de Pruebas a Data Real en Producción?
+## 🏪 Configuración para Data Real & Facturación SUNAT
 
-Dado que el código fuente no guarda recetas ni insumos (`src/data/initial*.ts` están vacíos) y toda tu información vive cifrada dentro de `data/`, cambiar de datos de prueba a tu **data real** sin perder tu respaldo de pruebas es directo:
-
-1. **Detén el ERP por completo:** ejecuta `Detener-GastroERP.bat` (para consolidar el archivo `-wal` y cerrar SQLCipher de forma limpia).
-2. **Respalda o aparta tu carpeta de pruebas:** renombra la carpeta `data/` actual a, por ejemplo, `data_pruebas_backup/`.
-3. **Inicia una bóveda limpia de producción:** ejecuta `Iniciar-GastroERP.bat` y abre `http://localhost:5180`. Al no existir `data/`, el sistema creará una base SQLCipher desde cero y te pedirá:
-   - Una **nueva Contraseña Maestra** de producción.
-   - Guardar en un lugar seguro el **nuevo Código de Emergencia**.
-4. **Cambia credenciales y activa el control de personal:** ingresa con `Administrador` (`1234`), entra a **Configuración → Seguridad & Respaldos**, cambia de inmediato los PINs demo (`1234`, `2222`, `3333`, `4444`), crea a tu personal real y activa el bloqueo por PIN en LAN.
-5. **Carga tu información real en este orden operativo:**
-   1. **Empresa y Mesas:** razón social/RUC en **Configuración** y zonas/mesas reales del local.
-   2. **Categorías de Insumos y Proveedores:** define tus categorías (con su *Lead Time* y vida útil promedio) y tus proveedores habituales.
-   3. **Insumos y Stock Inicial:** registra materias primas y descartables (con presentaciones de compra, costos y stock mínimo), o ingrésalos mediante facturas/compras iniciales para crear los primeros lotes **FIFO**.
-   4. **Subrecetas Base, Toppings y Exclusiones:** crea tus preparaciones intermedias (`SUB-xxx`), adicionales con costo y exclusiones sin inventario (ej. *Sin Azúcar*).
-   5. **Carta, Recetas (BOM) y Combos:** arma tus platos/bebidas finales vinculando sus insumos, descartables y **presentaciones de servido** (Vaso, Jarra 1/2 Lt, Jarra 1 Lt, Llevar) con sus multiplicadores BOM.
-6. **Genera tu primer Respaldo Cifrado y abre Caja:** antes de atender al público, crea un backup desde **Configuración → Seguridad & Respaldos** y abre el turno en **Historial de Ventas & Caja Z**.
+1. **Prepara una bóveda limpia para producción:** detén con `Detener-GastroERP.bat`, respalda o renombra tu `data/` de pruebas (ej. `data_pruebas_backup/`) y vuelve a iniciar para crear la bóveda definitiva de producción con nueva Contraseña Maestra y cambio inmediato de PINs.
+2. **Configura parámetros tributarios (`MASTER_TECH`):** en **Configuración → Fiscal & SUNAT**, ingresa el **RUC Emisor** (11 dígitos) para autocompletar Razón Social, Domicilio y Ubigeo vía padrón; elige el **Régimen Tributario** (`GENERAL`, `MYPE_RESTAURANTE` o `NRUS`), define tus series iniciales (`B001`, `F001`, `BC01`, `FC01`, `T001`), el proveedor **APISUNAT** (`SANDBOX` o `PRODUCTION`) y los switches de módulos opcionales.
+3. **Carga tu catálogo real (manual o vía Excel):**
+   1. **Mesas, categorías de insumos y proveedores.**
+   2. **Insumos y recetas BOM** desde el asistente **Carga Masiva Excel** (descargando las plantillas completas `.xlsx`).
+   3. **Afectación tributaria (`10`/`20`/`30`)** y **presentaciones de servido** por producto.
+4. **Respalda y opera:** genera un primer respaldo cifrado antes de abrir Caja Z; al finalizar cada turno, el sistema creará automáticamente un nuevo respaldo de cierre.
 
 ---
 
@@ -207,21 +261,21 @@ Dado que el código fuente no guarda recetas ni insumos (`src/data/initial*.ts` 
 
 ```bash
 # 1. Linter estático en frontend y backend
-npx oxlint src server
+npx oxlint src server --quiet
 
 # 2. Compilar TypeScript y bundle de producción
 npm run build
 
-# 3. Smoke test de seguridad E2E sobre directorio aislado (sin tocar data/ real)
+# 3. Smoke test de seguridad y facturación E2E sobre directorio temporal aislado (sin tocar data/ real)
 # PowerShell:
-# $env:GASTRO_DATA_DIR="./tmp_smoke"; $env:SMOKE_PORT="3095"; npx tsx server/scripts/security_audit_smoke.ts
+$tmp = Join-Path $env:TEMP "gastro_smoke_$(Get-Random)"; $env:GASTRO_DATA_DIR=$tmp; $env:SMOKE_PORT="3096"; npx tsx server/scripts/security_audit_smoke.ts; Remove-Item -Recurse -Force $tmp
 ```
 
 ---
 
 ## 🌐 Operación en Red Local (LAN) vs. Internet
 
-- **Privacidad en Git:** `.gitignore` mantiene fuera `data/`, `*.sqlite*`, `vault.key.json`, `.env*`, claves y `.apk`.
+- **Privacidad en Git:** `.gitignore` mantiene fuera `data/`, `*.sqlite*`, `vault.key.json`, `.env*`, claves, `.apk` y `Documentacion Apisunat/`.
 - **Red Local (On-Premise):** conecta celulares con la app Android o navegadores de mozos/barra mediante la IP LAN del servidor (`http://192.168.1.X:5180`), manteniendo las rutas críticas de bóveda (`setup`, `unlock`, `rotate-password`, `reset-admin-pin`) restringidas a `localhost`.
 - **Acceso Remoto / HTTPS:** utiliza **Tailscale** o **Cloudflare Tunnel** (con TLS/HTTPS) en lugar de exponer puertos del router directamente.
 

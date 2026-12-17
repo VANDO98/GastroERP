@@ -2,7 +2,7 @@ import type { StaffRole } from '../auth/authService.js';
 
 export type ValidationResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
-const ALLOWED_ROLES: StaffRole[] = ['admin', 'caja', 'mozo', 'barra'];
+const ALLOWED_ROLES: StaffRole[] = ['master_tech', 'admin', 'caja', 'mozo', 'barra'];
 const ALLOWED_PAYMENT_METHODS = ['efectivo', 'yape_plin', 'tarjeta', 'mixto'] as const;
 const ALLOWED_WASTE_REASONS = ['vencimiento', 'deterioro_frio', 'error_preparacion', 'merma_corte'] as const;
 const ALLOWED_UNITS = ['kg', 'L', 'und'] as const;

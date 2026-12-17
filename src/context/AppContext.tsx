@@ -100,7 +100,9 @@ import {
   saveIngredientCategory,
   updateIngredientCategoryApi,
   deleteIngredientCategoryApi,
-  saveCashShiftApi
+  saveCashShiftApi,
+  fetchPosFiscalConfigApi,
+  type TaxRegime
 } from '../services/apiService';
 
 // Mesas iniciales del local (vacías hasta recibir la configuración de SQLite)
@@ -185,6 +187,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [tablesConfig, setTablesConfig] = useState<TableConfig[]>(initialTablesConfig);
   const [productionOrders, setProductionOrders] = useState<ProductionOrder[]>([]);
   const [cashShifts, setCashShifts] = useState<CashShift[]>([]);
+  const [fiscalTaxConfig, setFiscalTaxConfig] = useState<{ taxRegime: TaxRegime; igvRate: number }>({
+    taxRegime: 'GENERAL',
+    igvRate: 0.18
+  });
   const [kdsRecallHistory, setKdsRecallHistory] = useState<Array<{ tableId: string; previousItems: OrderItem[]; previousStatus: TableStatus }>>([]);
 
   // Estado de Bóveda SQLCipher, autenticación y sincronización centralizada
@@ -253,6 +259,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         setIsInitialLoading(false);
         setSyncError(null);
+        void fetchPosFiscalConfigApi()
+          .then(cfg => {
+            if (cfg) {
+              const regime: TaxRegime = cfg.taxRegime || 'GENERAL';
+              setFiscalTaxConfig({
+                taxRegime: regime,
+                igvRate: regime === 'NRUS' ? 0 : Number(cfg.igvRate ?? 0.18)
+              });
+            }
+          })
+          .catch(() => {});
         console.log(`[Sync] Sincronización exitosa con SQLite: ${data.ingredients?.length || 0} insumos, ${data.menuConfig?.lines?.length || 0} líneas.`);
         setTimeout(() => { isIncomingSocketUpdate.current = false; }, 200);
       })
@@ -595,6 +612,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTimeout(() => { isIncomingSocketUpdate.current = false; }, 300);
     };
 
+    const handleFiscalUpdated = () => {
+      void fetchPosFiscalConfigApi()
+        .then(cfg => {
+          if (!isMounted || !cfg) return;
+          const regime: TaxRegime = cfg.taxRegime || 'GENERAL';
+          setFiscalTaxConfig({
+            taxRegime: regime,
+            igvRate: regime === 'NRUS' ? 0 : Number(cfg.igvRate ?? 0.18)
+          });
+        })
+        .catch(() => {});
+    };
+
     socket.on('tables:updated', handleTablesUpdated);
     socket.on('order:created', handleOrderCreated);
     socket.on('ingredients:updated', handleIngredientsUpdated);
@@ -607,6 +637,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     socket.on('suppliers:updated', handleSuppliersUpdated);
     socket.on('ingredient_categories:updated', handleIngredientCategoriesUpdated);
     socket.on('cashShifts:updated', handleCashShiftsUpdated);
+    socket.on('fiscal:updated', handleFiscalUpdated);
 
     return () => {
       isMounted = false;
@@ -627,6 +658,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       socket.off('suppliers:updated', handleSuppliersUpdated);
       socket.off('ingredient_categories:updated', handleIngredientCategoriesUpdated);
       socket.off('cashShifts:updated', handleCashShiftsUpdated);
+      socket.off('fiscal:updated', handleFiscalUpdated);
     };
   }, []);
 
@@ -1160,9 +1192,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const discountAmount = Math.min(grossTotal, Math.max(0, Number(options?.discountAmount) || 0));
     const netTotal = Number(Math.max(0, grossTotal - discountAmount).toFixed(2));
 
-    // En Perú los precios de carta incluyen IGV (18%): subtotal = total / 1.18
-    const subtotal = Number((netTotal / 1.18).toFixed(2));
-    const tax = Number((netTotal - subtotal).toFixed(2));
+    // En Perú los precios de carta incluyen el impuesto según el régimen configurado (NRUS 0%, MYPE 10.5%, General 18%)
+    const effectiveTaxRegime = options?.taxRegime ?? fiscalTaxConfig.taxRegime;
+    const effectiveIgvRate =
+      effectiveTaxRegime === 'NRUS'
+        ? 0
+        : options?.igvRate !== undefined
+        ? options.igvRate
+        : fiscalTaxConfig.igvRate;
+    const subtotal =
+      effectiveIgvRate > 0 ? Number((netTotal / (1 + effectiveIgvRate)).toFixed(2)) : netTotal;
+    const tax = effectiveIgvRate > 0 ? Number((netTotal - subtotal).toFixed(2)) : 0;
 
     const itemsWithCost: OrderItem[] = billedItems.map(curr => {
       const { unitCost } = resolveItemConsumptionAndCost(curr, applyAutoDisposables, ingredients, allProducts);
@@ -1187,6 +1227,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       subtotal,
       tax,
       total: netTotal,
+      igvRate: effectiveIgvRate,
+      taxRegime: effectiveTaxRegime,
       totalFoodCost: projectedCost,
       paymentMethod,
       paymentBreakdown: options?.paymentBreakdown,

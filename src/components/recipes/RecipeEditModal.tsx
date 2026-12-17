@@ -47,6 +47,9 @@ export interface RecipeEditModalProps {
   setEditProductShortName: React.Dispatch<React.SetStateAction<string>>;
   editProductPrice: string;
   setEditProductPrice: React.Dispatch<React.SetStateAction<string>>;
+  showTaxAffectation?: boolean;
+  editProductTaxAffectation: '10' | '20' | '30';
+  setEditProductTaxAffectation: React.Dispatch<React.SetStateAction<'10' | '20' | '30'>>;
   editProductPrepNote: string;
   setEditProductPrepNote: React.Dispatch<React.SetStateAction<string>>;
   editProductDescription: string;
@@ -91,6 +94,9 @@ export const RecipeEditModal: React.FC<RecipeEditModalProps> = ({
   setEditProductShortName,
   editProductPrice,
   setEditProductPrice,
+  showTaxAffectation,
+  editProductTaxAffectation,
+  setEditProductTaxAffectation,
   editProductPrepNote,
   setEditProductPrepNote,
   editProductDescription,
@@ -250,6 +256,23 @@ export const RecipeEditModal: React.FC<RecipeEditModalProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {showTaxAffectation && selectedProduct.recipeType !== 'base' && (
+                  <div className="pt-1">
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Tratamiento Tributario (IGV automático en POS)
+                    </label>
+                    <select
+                      value={editProductTaxAffectation}
+                      onChange={e => setEditProductTaxAffectation(e.target.value as '10' | '20' | '30')}
+                      className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-semibold focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="10">Gravado con IGV (Estándar)</option>
+                      <option value="20">Exonerado de IGV (Ej. fruta fresca / Amazonía)</option>
+                      <option value="30">Inafecto de IGV</option>
+                    </select>
+                  </div>
+                )}
 
                 <div className="space-y-1">
                   <label className={`block text-xs font-bold flex items-center justify-between ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>

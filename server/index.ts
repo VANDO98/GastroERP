@@ -38,6 +38,7 @@ import {
 } from './security/vaultService.js';
 import { recordAuditEvent } from './security/auditLogger.js';
 import { isValidWsKdsDispatch, isValidWsOrderPayload } from './security/validators.js';
+import { startBillingQueueWorker } from './billing/BillingQueueWorker.js';
 
 dotenv.config();
 
@@ -464,6 +465,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 const PORT = Number(process.env.PORT || process.env.VITE_API_PORT || 3080);
+startBillingQueueWorker(io, 60_000);
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`=======================================================`);
   console.log(`🔒 Servidor GastroERP Activo en Puerto: ${PORT}`);

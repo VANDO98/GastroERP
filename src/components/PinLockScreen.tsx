@@ -17,6 +17,12 @@ const ROLE_META: Record<
   LoginStaffOption['role'],
   { label: string; avatarClass: string; badgeLight: string; badgeDark: string }
 > = {
+  master_tech: {
+    label: 'Master Tech',
+    avatarClass: 'bg-gradient-to-tr from-indigo-600 to-cyan-500 text-white',
+    badgeLight: 'bg-indigo-100 text-indigo-800 border-indigo-300',
+    badgeDark: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+  },
   admin: {
     label: 'Admin',
     avatarClass: 'bg-gradient-to-tr from-orange-500 to-amber-400 text-slate-950',

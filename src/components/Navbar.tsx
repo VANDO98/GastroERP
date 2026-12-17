@@ -19,7 +19,8 @@ import {
   SlidersHorizontal,
   Palette,
   Lock,
-  BarChart3
+  BarChart3,
+  FileCheck2
 } from 'lucide-react';
 import { useApp, BRAND_PALETTES, type BrandColorKey, type StaffRole } from '../context/AppContext';
 import { SodaIcon } from './ui/SodaIcons';
@@ -39,12 +40,17 @@ export type NavTabType =
   | 'kardex'
   | 'purchase-orders'
   | 'toppings-master'
+  | 'billing'
   | 'settings';
 
 const ROLE_ALLOWED_TABS: Record<StaffRole, NavTabType[]> = {
+  master_tech: [
+    'pos', 'kds', 'production', 'recipes', 'combos', 'sales-history', 'reports', 'ingredients',
+    'purchases-erp', 'purchases-mobile', 'suppliers', 'kardex', 'purchase-orders', 'toppings-master', 'billing', 'settings'
+  ],
   admin: [
     'pos', 'kds', 'production', 'recipes', 'combos', 'sales-history', 'reports', 'ingredients',
-    'purchases-erp', 'purchases-mobile', 'suppliers', 'kardex', 'purchase-orders', 'toppings-master', 'settings'
+    'purchases-erp', 'purchases-mobile', 'suppliers', 'kardex', 'purchase-orders', 'toppings-master', 'billing', 'settings'
   ],
   caja: ['pos', 'kds', 'sales-history', 'production', 'purchases-mobile'],
   mozo: ['pos', 'kds'],
@@ -94,8 +100,8 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
   const isLight = themeMode !== 'dark';
   const [isMegaMenuOpen, setIsMegaMenuOpen] = useState(false);
   const userRole = currentUser?.role;
-  const canSeeFinancialKpis = !userRole || userRole === 'admin' || userRole === 'caja';
-  const canSeeFoodCost = !userRole || userRole === 'admin';
+  const canSeeFinancialKpis = !userRole || userRole === 'admin' || userRole === 'master_tech' || userRole === 'caja';
+  const canSeeFoodCost = !userRole || userRole === 'admin' || userRole === 'master_tech';
 
   // Cerrar menú con tecla Escape
   useEffect(() => {
@@ -229,6 +235,19 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       ]
     },
     {
+      title: 'FACTURACIÓN ELECTRÓNICA (SUNAT)',
+      icon: '🧾',
+      colorClass: 'text-orange-400 border-orange-500/30',
+      items: [
+        {
+          id: 'billing',
+          label: 'Comprobantes & SUNAT',
+          desc: 'Boletas, Facturas, Notas de Crédito, cola offline APISUNAT y canje T001',
+          icon: <FileCheck2 className="w-4 h-4 text-orange-400" />
+        }
+      ]
+    },
+    {
       title: 'CONFIGURACIÓN',
       icon: '⚙️',
       colorClass: 'text-indigo-400 border-indigo-500/30',
@@ -267,6 +286,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
       case 'suppliers': return { name: 'Proveedores', icon: '🏢', group: 'Compras' };
       case 'sales-history': return { name: 'Historial de Ventas', icon: '🧾', group: 'Ventas' };
       case 'reports': return { name: 'Reportes & Analítica', icon: '📊', group: 'Analítica' };
+      case 'billing': return { name: 'Facturación Electrónica SUNAT', icon: '🧾', group: 'Tributario' };
       case 'settings': return { name: 'Configuración General & Mesas', icon: '⚙️', group: 'Sistema' };
       default: return { name: 'ERP Sabor & Fruta', icon: '🥤', group: 'General' };
     }

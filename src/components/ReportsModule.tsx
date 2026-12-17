@@ -33,6 +33,7 @@ import {
   type PrintablePdfDoc
 } from '../lib/reportExporter';
 import { IngredientFullEditorModal } from './IngredientFullEditorModal';
+import { fetchPosFiscalConfigApi, socket, type TaxRegime } from '../services/apiService';
 
 type ReportTab = 'sales' | 'demand' | 'inventory' | 'purchases';
 type DatePreset = 'today' | '7d' | '30d' | 'month' | 'all' | 'custom';
@@ -100,8 +101,34 @@ export const ReportsModule: React.FC = () => {
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState<boolean>(false);
   const [editingIngredient, setEditingIngredient] = useState<Ingredient | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [fiscalTax, setFiscalTax] = useState<{ taxRegime: TaxRegime; igvRate: number }>({
+    taxRegime: 'GENERAL',
+    igvRate: 0.18
+  });
 
   const downloadMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadFiscal = () => {
+      void fetchPosFiscalConfigApi()
+        .then(cfg => {
+          if (!mounted || !cfg) return;
+          const regime: TaxRegime = cfg.taxRegime || 'GENERAL';
+          setFiscalTax({
+            taxRegime: regime,
+            igvRate: regime === 'NRUS' ? 0 : Number(cfg.igvRate ?? 0.18)
+          });
+        })
+        .catch(() => {});
+    };
+    loadFiscal();
+    socket.on('fiscal:updated', loadFiscal);
+    return () => {
+      mounted = false;
+      socket.off('fiscal:updated', loadFiscal);
+    };
+  }, []);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -159,7 +186,8 @@ export const ReportsModule: React.FC = () => {
         cashShifts,
         startDate,
         endDate,
-        policy: { zClassA, zClassBC, initialSafetyPercent }
+        policy: { zClassA, zClassBC, initialSafetyPercent },
+        fiscalTax
       }),
     [
       orders,
@@ -180,7 +208,8 @@ export const ReportsModule: React.FC = () => {
       endDate,
       zClassA,
       zClassBC,
-      initialSafetyPercent
+      initialSafetyPercent,
+      fiscalTax
     ]
   );
 
@@ -240,6 +269,14 @@ export const ReportsModule: React.FC = () => {
 
     if (activeTab === 'sales') {
       const s = report.sales;
+      const igvPct = Number((s.igvRate * 100).toFixed(2));
+      const taxRows: Array<(string | number)[]> =
+        s.taxRegime === 'NRUS'
+          ? [['Régimen Tributario', 'Nuevo RUS (0% IGV)', 'No aplica desglose de IGV en ventas']]
+          : [
+              ['Base Imponible (S/)', Number(s.subtotalExTax.toFixed(2)), 'Sin IGV'],
+              [`IGV ${igvPct}% (S/)`, Number(s.igvTotal.toFixed(2)), '']
+            ];
       const kpiSheet: ExportSheet = {
         name: 'Resumen Ventas',
         headers: ['Indicador', 'Valor', 'Detalle'],
@@ -248,8 +285,7 @@ export const ReportsModule: React.FC = () => {
           ['Ventas Brutas (S/)', Number(s.grossSales.toFixed(2)), `${s.completedOrdersCount} tickets completados`],
           ['Descuentos (S/)', Number(s.discountsTotal.toFixed(2)), ''],
           ['Venta Neta (S/)', Number(s.netSales.toFixed(2)), `Ticket promedio S/ ${s.avgTicket.toFixed(2)}`],
-          ['Base Imponible (S/)', Number(s.subtotalExTax.toFixed(2)), 'Sin IGV'],
-          ['IGV 18% (S/)', Number(s.igvTotal.toFixed(2)), ''],
+          ...taxRows,
           ['COGS Real FIFO (S/)', Number(s.cogsTotal.toFixed(2)), `${s.foodCostPercent.toFixed(1)}% Food Cost`],
           ['Margen Bruto (S/)', Number(s.grossProfit.toFixed(2)), ''],
           ['Descartables Costo Real (S/)', Number(s.disposablesCostReal.toFixed(2)), `Cobrado: S/ ${s.disposablesCharged.toFixed(2)}`],
@@ -302,7 +338,11 @@ export const ReportsModule: React.FC = () => {
           kpis: [
             { label: 'Venta Neta', value: `S/ ${s.netSales.toFixed(2)}`, note: `${s.completedOrdersCount} tickets (${s.cancelledOrdersCount} anulados)` },
             { label: 'COGS FIFO', value: `S/ ${s.cogsTotal.toFixed(2)}`, note: `Food Cost ${s.foodCostPercent.toFixed(1)}%` },
-            { label: 'Margen Bruto', value: `S/ ${s.grossProfit.toFixed(2)}`, note: `IGV S/ ${s.igvTotal.toFixed(2)}` },
+            {
+              label: 'Margen Bruto',
+              value: `S/ ${s.grossProfit.toFixed(2)}`,
+              note: s.taxRegime === 'NRUS' ? 'Régimen NRUS (Sin IGV)' : `IGV (${igvPct}%) S/ ${s.igvTotal.toFixed(2)}`
+            },
             { label: 'Diferencia Caja Z', value: `S/ ${s.cashShiftsSummary.totalDifference.toFixed(2)}`, note: `${s.cashShiftsSummary.closedShiftsCount} arqueo(s)` }
           ],
           sections: [
@@ -597,7 +637,7 @@ export const ReportsModule: React.FC = () => {
         };
 
   return (
-    <div className={`flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 ${isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`w-full min-w-0 p-4 sm:p-6 space-y-5 ${isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Encabezado Principal + Filtro de Fechas + Desplegable de Descarga */}
       <div className={`rounded-3xl border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 ${cardBg}`}>
         <div>
@@ -805,7 +845,9 @@ export const ReportsModule: React.FC = () => {
                 S/ {report.sales.grossProfit.toFixed(2)}
               </div>
               <span className={`text-[11px] block mt-1 ${mutedText}`}>
-                Base S/ {report.sales.subtotalExTax.toFixed(2)} • IGV S/ {report.sales.igvTotal.toFixed(2)}
+                {report.sales.taxRegime === 'NRUS'
+                  ? 'Régimen NRUS (Sin IGV en ventas)'
+                  : `Base S/ ${report.sales.subtotalExTax.toFixed(2)} • IGV (${Number((report.sales.igvRate * 100).toFixed(2))}%) S/ ${report.sales.igvTotal.toFixed(2)}`}
               </span>
             </div>
 
@@ -1160,7 +1202,7 @@ export const ReportsModule: React.FC = () => {
 
           {/* Tabla de Demanda ABC y ROP */}
           <div className={`rounded-3xl border overflow-hidden ${cardBg}`}>
-            <div className="overflow-x-auto max-h-[62vh]">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className={`text-[10px] uppercase font-extrabold border-b sticky top-0 z-10 ${
                   isLight ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-slate-950 text-slate-300 border-slate-800'
@@ -1366,7 +1408,7 @@ export const ReportsModule: React.FC = () => {
 
           {/* Tabla Lotes FIFO y Antigüedad */}
           <div className={`rounded-3xl border overflow-hidden ${cardBg}`}>
-            <div className="overflow-x-auto max-h-[50vh]">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className={`text-[10px] uppercase font-extrabold border-b sticky top-0 ${
                   isLight ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-slate-950 text-slate-300 border-slate-800'
@@ -1449,7 +1491,11 @@ export const ReportsModule: React.FC = () => {
               <div className="text-2xl font-mono font-black text-cyan-500 mt-1">
                 S/ {report.purchases.taxableOperationTotal.toFixed(2)}
               </div>
-              <span className={`text-[11px] ${mutedText}`}>IGV Crédito Fiscal: S/ {report.purchases.igvTotal.toFixed(2)}</span>
+              <span className={`text-[11px] ${mutedText}`}>
+                {fiscalTax.taxRegime === 'NRUS'
+                  ? `IGV en Compras (NRUS sin crédito fiscal): S/ ${report.purchases.igvTotal.toFixed(2)}`
+                  : `IGV Crédito Fiscal: S/ ${report.purchases.igvTotal.toFixed(2)}`}
+              </span>
             </div>
             <div className={`p-4 rounded-2xl border ${cardBg}`}>
               <span className={`text-[10px] uppercase font-bold ${mutedText}`}>Operación Inafecta (Frutas)</span>
@@ -1520,7 +1566,7 @@ export const ReportsModule: React.FC = () => {
           </div>
 
           <div className={`rounded-3xl border overflow-hidden ${cardBg}`}>
-            <div className="overflow-x-auto max-h-[45vh]">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className={`text-[10px] uppercase font-extrabold border-b sticky top-0 ${
                   isLight ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-slate-950 text-slate-300 border-slate-800'

@@ -51,7 +51,7 @@ export function requireRoles(roles: StaffRole[]): express.RequestHandler {
     if (!user) {
       return res.status(401).json({ error: 'Sesión expirada o PIN requerido.' });
     }
-    if (!roles.includes(user.role)) {
+    if (user.role !== 'master_tech' && !roles.includes(user.role)) {
       recordAuditEvent(getDb(), {
         eventType: 'ROLE_DENIED',
         actorId: user.id,

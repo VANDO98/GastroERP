@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Wallet,
   PlusCircle,
@@ -7,9 +7,15 @@ import {
   Unlock,
   Printer,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Database
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import {
+  socket,
+  fetchBillingPendingSummaryApi,
+  type BillingPendingSummaryDto
+} from '../services/apiService';
 import type { CashShift } from '../types';
 
 export const CashShiftPanel: React.FC = () => {
@@ -38,6 +44,32 @@ export const CashShiftPanel: React.FC = () => {
   const [closeNotes, setCloseNotes] = useState<string>('');
   const [lastClosedReport, setLastClosedReport] = useState<CashShift | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
+  const [billingSummary, setBillingSummary] = useState<BillingPendingSummaryDto | null>(null);
+
+  useEffect(() => {
+    if (!activeCashShift) {
+      setBillingSummary(null);
+      return;
+    }
+    let mounted = true;
+    const loadSummary = async () => {
+      try {
+        const res = await fetchBillingPendingSummaryApi();
+        if (mounted) setBillingSummary(res);
+      } catch {
+        // Ignorar si no está disponible o en transición
+      }
+    };
+    void loadSummary();
+    const handleDocUpdate = () => {
+      void loadSummary();
+    };
+    socket.on('billing:document-updated', handleDocUpdate);
+    return () => {
+      mounted = false;
+      socket.off('billing:document-updated', handleDocUpdate);
+    };
+  }, [activeCashShift]);
 
   const liveMetrics = useMemo(() => {
     if (!activeCashShift) {
@@ -371,6 +403,21 @@ export const CashShiftPanel: React.FC = () => {
                 <span>Cierre de Caja & Arqueo Z</span>
               </h3>
 
+              {billingSummary && billingSummary.totalIssues > 0 && (
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-black">Comprobantes SUNAT con atención pendiente ({billingSummary.totalIssues})</div>
+                    <div className="text-[11px] text-amber-800 mt-0.5">
+                      {billingSummary.pendingCount > 0 && `${billingSummary.pendingCount} en cola offline • `}
+                      {billingSummary.observedCount > 0 && `${billingSummary.observedCount} observado(s) • `}
+                      {billingSummary.rejectedCount > 0 && `${billingSummary.rejectedCount} rechazado(s)`}
+                      . Revisa el módulo Facturación Electrónica (SUNAT) antes o después del cierre.
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-bold uppercase text-slate-500">Efectivo Contado Físicamente (S/)</label>
@@ -459,6 +506,12 @@ export const CashShiftPanel: React.FC = () => {
             <div>Efectivo Contado: <b>S/ {(lastClosedReport.countedCash || 0).toFixed(2)}</b></div>
             <div>Yape/Plin: <b>S/ {(lastClosedReport.expectedYapePlin || 0).toFixed(2)}</b></div>
             <div>Tarjeta: <b>S/ {(lastClosedReport.expectedTarjeta || 0).toFixed(2)}</b></div>
+          </div>
+          <div className="pt-2 border-t border-blue-200 text-xs font-bold text-emerald-800 flex items-center gap-1.5">
+            <Database className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>
+              Respaldo cifrado automático de cierre generado en <code className="font-mono">data/backups/auto_z_*.sqlite</code>.
+            </span>
           </div>
         </div>
       )}

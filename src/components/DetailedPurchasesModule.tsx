@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  FileText, Plus, Search, Calendar, Trash2, Eye, X, Building, CheckCircle2
+  FileText, Plus, Search, Calendar, Trash2, Eye, X, Building, CheckCircle2, CloudDownload
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { fetchPosFiscalConfigApi, lookupSunatDocumentApi } from '../services/apiService';
 import type { DetailedPurchaseInvoice, DetailedPurchaseItem } from '../types';
 
 export const DetailedPurchasesModule: React.FC = () => {
@@ -24,6 +25,89 @@ export const DetailedPurchasesModule: React.FC = () => {
   const [notes] = useState<string>('');
 
   const [gridItems, setGridItems] = useState<DetailedPurchaseItem[]>([]);
+
+  // Fase D: Consulta Individual SUNAT condicional por switch
+  const [sunatLookupEnabled, setSunatLookupEnabled] = useState(false);
+  const [showSunatModal, setShowSunatModal] = useState(false);
+  const [sunatDocType, setSunatDocType] = useState<'01' | '03'>('01');
+  const [sunatRuc, setSunatRuc] = useState('');
+  const [sunatSeries, setSunatSeries] = useState('');
+  const [sunatNumber, setSunatNumber] = useState('');
+  const [sunatLoading, setSunatLoading] = useState(false);
+  const [sunatError, setSunatError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void fetchPosFiscalConfigApi()
+      .then(cfg => setSunatLookupEnabled(Boolean(cfg?.featureFlags?.enableSireAndQueries)))
+      .catch(() => undefined);
+  }, []);
+
+  const handleImportFromSunat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSunatError(null);
+    setSunatLoading(true);
+    try {
+      const res = await lookupSunatDocumentApi({
+        docType: sunatDocType,
+        rucEmisor: sunatRuc.trim(),
+        series: sunatSeries.trim().toUpperCase(),
+        number: sunatNumber.trim()
+      });
+      const rawDoc = res.document || {};
+      const emisorName =
+        rawDoc?.emisor?.razon_social ||
+        rawDoc?.razon_social ||
+        rawDoc?.proveedor ||
+        `RUC ${sunatRuc.trim()}`;
+
+      setSupplier(String(emisorName));
+      setDocType(sunatDocType === '01' ? 'Factura' : 'Boleta');
+      setSeries(sunatSeries.trim().toUpperCase());
+      setInvoiceNumber(sunatNumber.trim());
+
+      const rawItems: any[] = Array.isArray(rawDoc?.items) ? rawDoc.items : [];
+      if (rawItems.length > 0) {
+        const mapped: DetailedPurchaseItem[] = rawItems.map((it, idx) => {
+          const desc = String(it?.descripcion || it?.description || `Ítem SUNAT #${idx + 1}`);
+          const matchedIng = ingredients.find(
+            ing => ing.name.toLowerCase().includes(desc.toLowerCase()) || desc.toLowerCase().includes(ing.name.toLowerCase())
+          );
+          const qty = Math.max(0.01, Number(it?.cantidad ?? it?.quantity ?? 1) || 1);
+          const unitVal = Math.max(
+            0,
+            Number(it?.precio_unitario ?? it?.valor_unitario ?? it?.unitPrice ?? 0) || 0
+          );
+          const rowTotal = Number((qty * unitVal).toFixed(2));
+          const isTax = String(it?.codigo_tipo_afectacion_igv || '10') === '10';
+          return {
+            id: `sunat-${Date.now()}-${idx}`,
+            ingredientId: matchedIng?.id || `manual-${idx}`,
+            code: matchedIng?.code || String(it?.codigo_interno || 'SUNAT'),
+            name: (matchedIng?.name || desc).toUpperCase(),
+            itemType: matchedIng?.itemType || 'insumo',
+            presentation: matchedIng?.unit === 'kg' ? 'KILOS' : matchedIng?.unit === 'L' ? 'LITROS' : 'UNIDADES',
+            quantity: qty,
+            warehouse: 'Almacén Principal',
+            isTaxAffected: isTax,
+            unitValue: unitVal,
+            costVariationPercent: 0,
+            discount: 0,
+            subtotal: rowTotal,
+            taxAmount: isTax ? Number((rowTotal * 0.18).toFixed(2)) : 0,
+            total: rowTotal
+          };
+        });
+        setGridItems(mapped);
+      }
+
+      setShowSunatModal(false);
+      setViewMode('create');
+    } catch (err: any) {
+      setSunatError(err?.message || 'No se pudo importar el comprobante desde SUNAT.');
+    } finally {
+      setSunatLoading(false);
+    }
+  };
 
   // Autocomplete buscador para añadir materia prima
   const [ingSearchInput, setIngSearchInput] = useState<string>('');
@@ -178,7 +262,7 @@ export const DetailedPurchasesModule: React.FC = () => {
   });
 
   return (
-    <div className={'flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
+    <div className={'w-full min-w-0 p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
         <div className={'p-4 rounded-2xl border ' + (isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-900 border-slate-800')}>
           <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider">▲ Histórico Total</span>
@@ -230,17 +314,32 @@ export const DetailedPurchasesModule: React.FC = () => {
               </div>
             </div>
 
-            <button
-              onClick={() => setViewMode('create')}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-xs shadow-lg shadow-cyan-600/30 transition-all active:scale-95"
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span>REGISTRAR COMPRA DETALLADA</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {sunatLookupEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSunatError(null);
+                    setShowSunatModal(true);
+                  }}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg shadow-indigo-600/25 transition-all active:scale-95 cursor-pointer"
+                >
+                  <CloudDownload className="w-4 h-4" />
+                  <span>Importar desde SUNAT</span>
+                </button>
+              )}
+              <button
+                onClick={() => setViewMode('create')}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-xs shadow-lg shadow-cyan-600/30 transition-all active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[3]" />
+                <span>REGISTRAR COMPRA DETALLADA</span>
+              </button>
+            </div>
           </div>
 
           <div className={'rounded-3xl border shadow-2xl flex flex-col ' + (isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800')}>
-            <div className="overflow-auto max-h-[62vh] rounded-3xl">
+            <div className="w-full overflow-x-auto rounded-3xl">
               <table className="w-full text-xs text-left relative">
                 <thead className={'text-[11px] uppercase tracking-wider font-bold border-b sticky top-0 z-10 shadow-sm backdrop-blur-md ' + (isLight ? 'bg-slate-100/95 text-slate-700 border-slate-200' : 'bg-slate-950/95 text-slate-300 border-slate-800')}>
                   <tr>
@@ -476,7 +575,7 @@ export const DetailedPurchasesModule: React.FC = () => {
           </div>
 
           <div className={'rounded-3xl border shadow-2xl flex flex-col ' + (isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800')}>
-            <div className="overflow-auto max-h-[62vh] rounded-3xl">
+            <div className="w-full overflow-x-auto rounded-3xl">
               <table className="w-full text-xs text-left relative">
                 <thead className={'text-[11px] uppercase tracking-wider font-bold border-b sticky top-0 z-10 shadow-sm backdrop-blur-md ' + (isLight ? 'bg-slate-100/95 text-slate-700 border-slate-200' : 'bg-slate-950/95 text-slate-300 border-slate-800')}>
                   <tr>
@@ -655,6 +754,105 @@ export const DetailedPurchasesModule: React.FC = () => {
                 Cerrar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showSunatModal && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white text-slate-900 border border-slate-300 rounded-3xl p-5 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-start justify-between pb-3 border-b border-slate-200">
+              <div>
+                <span className="text-[10px] font-mono uppercase font-bold text-indigo-600">
+                  Consulta Individual APISUNAT
+                </span>
+                <h3 className="text-base font-black mt-0.5">Importar Comprobante de Proveedor</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSunatModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {sunatError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+                {sunatError}
+              </div>
+            )}
+
+            <form onSubmit={e => void handleImportFromSunat(e)} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Tipo CPE</label>
+                  <select
+                    value={sunatDocType}
+                    onChange={e => setSunatDocType(e.target.value as '01' | '03')}
+                    className="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+                  >
+                    <option value="01">01 — Factura</option>
+                    <option value="03">03 — Boleta</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">RUC Proveedor *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={11}
+                    value={sunatRuc}
+                    onChange={e => setSunatRuc(e.target.value.replace(/\D/g, ''))}
+                    placeholder="20XXXXXXXXX"
+                    className="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Serie *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={4}
+                    value={sunatSeries}
+                    onChange={e => setSunatSeries(e.target.value.toUpperCase())}
+                    placeholder="F001"
+                    className="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-300 font-mono font-bold uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500">Correlativo *</label>
+                  <input
+                    type="text"
+                    required
+                    value={sunatNumber}
+                    onChange={e => setSunatNumber(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123"
+                    className="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSunatModal(false)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={sunatLoading}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black shadow cursor-pointer"
+                >
+                  {sunatLoading ? 'Consultando SUNAT...' : 'Consultar e Importar'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

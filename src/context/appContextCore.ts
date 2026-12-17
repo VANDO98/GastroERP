@@ -36,9 +36,11 @@ export interface CheckoutOptions {
   discountAmount?: number;
   discountReason?: string;
   splitItemIds?: string[];
+  igvRate?: number;
+  taxRegime?: 'GENERAL' | 'MYPE_RESTAURANTE' | 'NRUS';
 }
 
-export type StaffRole = 'admin' | 'caja' | 'mozo' | 'barra';
+export type StaffRole = 'master_tech' | 'admin' | 'caja' | 'mozo' | 'barra';
 
 export interface AuthUser {
   id: string;

@@ -13,7 +13,8 @@ import {
   type AuthUserPayload,
   type StaffRole
 } from '../auth/authService.js';
-import { getDataDir, getVaultKeyPath } from '../security/vaultService.js';
+import { getDataDir } from '../security/vaultService.js';
+import { createEncryptedSqliteBackup } from '../security/backupService.js';
 import { checkRateLimit, recordRateFailure, resetRateLimit } from '../security/rateLimiter.js';
 import { queryAuditLogs, recordAuditEvent } from '../security/auditLogger.js';
 import { validateStaffUserInput } from '../security/validators.js';
@@ -45,7 +46,7 @@ export function createPublicSecurityRouter(io: Server) {
           `SELECT id, name, role, pin_hash
            FROM staff_users
            WHERE is_active = 1
-           ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'caja' THEN 1 WHEN 'barra' THEN 2 ELSE 3 END, name ASC`
+           ORDER BY CASE role WHEN 'master_tech' THEN 0 WHEN 'admin' THEN 1 WHEN 'caja' THEN 2 WHEN 'barra' THEN 3 ELSE 4 END, name ASC`
         )
         .all() as Array<{ id: string; name: string; role: StaffRole; pin_hash: string }>;
 
@@ -371,11 +372,22 @@ export function createProtectedSecurityRouter(io: Server) {
       const { id, name, role, pin, isActive } = validated.data;
       const actor = (req as any).user as AuthUserPayload | undefined;
 
+      if (role === 'master_tech' && actor?.role !== 'master_tech') {
+        return res.status(403).json({
+          error: 'Solo un usuario MASTER_TECH puede asignar o gestionar cuentas técnicas.'
+        });
+      }
+
       if (id) {
-        const existing = db.prepare('SELECT id, pin_hash FROM staff_users WHERE id = ?').get(id) as
-          | { id: string; pin_hash: string }
+        const existing = db.prepare('SELECT id, role, pin_hash FROM staff_users WHERE id = ?').get(id) as
+          | { id: string; role: StaffRole; pin_hash: string }
           | undefined;
         if (existing) {
+          if (existing.role === 'master_tech' && actor?.role !== 'master_tech') {
+            return res.status(403).json({
+              error: 'Solo un usuario MASTER_TECH puede modificar una cuenta técnica.'
+            });
+          }
           const nextHash = pin ? hashPin(pin) : existing.pin_hash;
           db.prepare('UPDATE staff_users SET name = ?, role = ?, pin_hash = ?, is_active = ? WHERE id = ?').run(
             name,
@@ -443,6 +455,18 @@ export function createProtectedSecurityRouter(io: Server) {
       if (!target) {
         return res.status(404).json({ error: 'Usuario no encontrado.' });
       }
+      const actor = (req as any).user as AuthUserPayload | undefined;
+      if (target.role === 'master_tech') {
+        if (actor?.role !== 'master_tech') {
+          return res.status(403).json({ error: 'Solo un usuario MASTER_TECH puede eliminar cuentas técnicas.' });
+        }
+        const masters = db
+          .prepare("SELECT COUNT(*) as count FROM staff_users WHERE role = 'master_tech' AND is_active = 1 AND id != ?")
+          .get(id) as { count: number };
+        if (!masters || masters.count === 0) {
+          return res.status(400).json({ error: 'Debe quedar al menos un usuario MASTER_TECH activo.' });
+        }
+      }
       if (target.role === 'admin') {
         const admins = db
           .prepare("SELECT COUNT(*) as count FROM staff_users WHERE role = 'admin' AND is_active = 1 AND id != ?")
@@ -457,7 +481,6 @@ export function createProtectedSecurityRouter(io: Server) {
       );
       disconnectRevokedSockets(io, u => u.id === id);
       io.emit('auth:sessions-changed');
-      const actor = (req as any).user as AuthUserPayload | undefined;
       recordAuditEvent(db, {
         eventType: 'STAFF_USER_DELETED',
         actorId: actor?.id,
@@ -514,25 +537,7 @@ export function createProtectedSecurityRouter(io: Server) {
   router.post('/backup', requireRoles(['admin']), async (req, res) => {
     try {
       const db = getDb();
-      const backupsDir = path.resolve(getDataDir(), 'backups');
-      fs.mkdirSync(backupsDir, { recursive: true });
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, '0');
-      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      const fileName = `erp_backup_${stamp}.sqlite`;
-      const targetPath = path.join(backupsDir, fileName);
-
-      if (fs.existsSync(targetPath)) {
-        fs.unlinkSync(targetPath);
-      }
-      const escapedTargetPath = targetPath.replace(/'/g, "''");
-      db.exec(`VACUUM INTO '${escapedTargetPath}'`);
-
-      const vaultKeySrc = getVaultKeyPath();
-      if (fs.existsSync(vaultKeySrc)) {
-        fs.copyFileSync(vaultKeySrc, path.join(backupsDir, 'vault.key.json'));
-      }
-
+      const backup = createEncryptedSqliteBackup(db, { prefix: 'erp_backup' });
       const actor = (req as any).user as AuthUserPayload | undefined;
       recordAuditEvent(db, {
         eventType: 'BACKUP_CREATED',
@@ -540,17 +545,16 @@ export function createProtectedSecurityRouter(io: Server) {
         actorName: actor?.name,
         actorRole: actor?.role,
         ip: getClientIp(req),
-        targetId: fileName,
+        targetId: backup.fileName,
         outcome: 'OK'
       });
 
-      const stat = fs.statSync(targetPath);
       res.json({
         success: true,
-        fileName,
-        sizeBytes: stat.size,
-        createdAt: now.toISOString(),
-        includesVaultKey: fs.existsSync(vaultKeySrc)
+        fileName: backup.fileName,
+        sizeBytes: backup.sizeBytes,
+        createdAt: backup.createdAt,
+        includesVaultKey: backup.includesVaultKey
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

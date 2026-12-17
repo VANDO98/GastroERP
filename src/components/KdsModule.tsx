@@ -362,7 +362,7 @@ export const KdsModule: React.FC = () => {
   const isLight = themeMode !== 'dark';
 
   return (
-    <div className={'flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
+    <div className={'w-full min-w-0 p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
       {/* Header KDS */}
       <div className={`flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b ${isLight ? 'border-slate-300' : 'border-slate-800'}`}>
         <div>

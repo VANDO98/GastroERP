@@ -2,7 +2,9 @@ import express from 'express';
 import type { Server } from 'socket.io';
 import { getDb } from '../db/database.js';
 import type { AuthUserPayload } from '../auth/authService.js';
+import { requirePermission } from '../auth/permissions.js';
 import { recordAuditEvent } from '../security/auditLogger.js';
+import { createEncryptedSqliteBackup } from '../security/backupService.js';
 import { validateCashShiftPayload } from '../security/validators.js';
 import {
   getClientIp,
@@ -208,23 +210,126 @@ export function createReportsRouter(io: Server) {
     }
   });
 
-  router.post('/company-config', requireRoles(['admin']), (req, res) => {
-    try {
-      const db = getDb();
-      const config = req.body;
-      if (!config || typeof config !== 'object' || Array.isArray(config)) {
-        return res.status(400).json({ error: 'Configuración de empresa inválida.' });
+  router.post(
+    '/company-config',
+    requirePermission('settings:business_profile'),
+    (req, res) => {
+      try {
+        const db = getDb();
+        const config = req.body;
+        if (!config || typeof config !== 'object' || Array.isArray(config)) {
+          return res.status(400).json({ error: 'Configuración de empresa inválida.' });
+        }
+
+        const actor = (req as express.Request & { user?: AuthUserPayload }).user;
+        const isMaster = actor?.role === 'master_tech';
+
+        const compRow = db.prepare('SELECT data FROM company_config WHERE id = ?').get('current') as
+          | { data: string }
+          | undefined;
+        let currentComp: Record<string, any> = {};
+        if (compRow?.data) {
+          try {
+            currentComp = JSON.parse(compRow.data);
+          } catch {
+            currentComp = {};
+          }
+        }
+        const fiscalRow = db.prepare('SELECT ruc, razon_social, direccion_fiscal FROM fiscal_config WHERE id = ?').get('current') as
+          | { ruc: string; razon_social: string; direccion_fiscal: string }
+          | undefined;
+
+        const currentRuc = String(fiscalRow?.ruc ?? currentComp.ruc ?? '').trim();
+        const currentBusinessName = String(fiscalRow?.razon_social ?? currentComp.businessName ?? '').trim();
+        const currentAddress = String(fiscalRow?.direccion_fiscal ?? currentComp.address ?? '').trim();
+
+        const nextRuc = String(config.ruc ?? currentRuc).trim();
+        if (nextRuc && !/^\d{11}$/.test(nextRuc)) {
+          return res.status(400).json({ error: 'El RUC debe tener exactamente 11 dígitos numéricos.' });
+        }
+        const nextBusinessName = String(config.businessName ?? currentBusinessName).trim();
+        const nextAddress = String(config.address ?? currentAddress).trim();
+
+        const touchesFiscalIdentity =
+          nextRuc !== currentRuc ||
+          nextBusinessName !== currentBusinessName ||
+          nextAddress !== currentAddress;
+
+        if (touchesFiscalIdentity && !isMaster) {
+          recordAuditEvent(db, {
+            eventType: 'ROLE_DENIED',
+            actorId: actor?.id,
+            actorName: actor?.name,
+            actorRole: actor?.role,
+            ip: getClientIp(req),
+            targetId: 'company_config',
+            outcome: 'DENIED',
+            metadata: { reason: 'Solo MASTER_TECH puede modificar RUC, Razón Social o Dirección Fiscal.' }
+          });
+          return res.status(403).json({
+            error: 'Solo Soporte Técnico (MASTER_TECH) puede modificar RUC, Razón Social o Dirección Fiscal.'
+          });
+        }
+
+        const mergedConfig = {
+          ...currentComp,
+          ...config,
+          ruc: isMaster ? nextRuc : currentRuc,
+          businessName: isMaster ? nextBusinessName : currentBusinessName,
+          address: isMaster ? nextAddress : currentAddress,
+          tradeName: String(config.tradeName ?? currentComp.tradeName ?? '').trim(),
+          phone: String(config.phone ?? currentComp.phone ?? '').trim(),
+          email: String(config.email ?? currentComp.email ?? '').trim(),
+          notes: String(config.notes ?? currentComp.notes ?? '').trim()
+        };
+
+        const tx = db.transaction(() => {
+          db.prepare('INSERT OR REPLACE INTO company_config (id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)').run(
+            'current',
+            JSON.stringify(mergedConfig)
+          );
+          if (isMaster) {
+            db.prepare(`
+              UPDATE fiscal_config
+              SET ruc = ?,
+                  razon_social = ?,
+                  nombre_comercial = ?,
+                  direccion_fiscal = ?,
+                  updated_at = CURRENT_TIMESTAMP
+              WHERE id = 'current'
+            `).run(
+              mergedConfig.ruc,
+              mergedConfig.businessName,
+              mergedConfig.tradeName,
+              mergedConfig.address
+            );
+          } else {
+            db.prepare(
+              "UPDATE fiscal_config SET nombre_comercial = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 'current'"
+            ).run(mergedConfig.tradeName);
+          }
+        });
+        tx();
+
+        recordAuditEvent(db, {
+          eventType: isMaster && touchesFiscalIdentity ? 'FISCAL_CONFIG_UPDATED' : 'CONFIG_UPDATED',
+          actorId: actor?.id,
+          actorName: actor?.name,
+          actorRole: actor?.role,
+          ip: getClientIp(req),
+          targetId: 'company_config',
+          outcome: 'OK',
+          metadata: { tradeName: mergedConfig.tradeName, touchedFiscal: touchesFiscalIdentity }
+        });
+
+        io.emit('company_config:updated', mergedConfig);
+        io.emit('fiscal:updated');
+        res.json({ success: true, config: mergedConfig });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message });
       }
-      db.prepare('INSERT OR REPLACE INTO company_config (id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)').run(
-        'current',
-        JSON.stringify(config)
-      );
-      io.emit('company_config:updated', config);
-      res.json({ success: true, config });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
     }
-  });
+  );
 
   router.post('/cash-shifts', requireRoles(['admin', 'caja']), (req, res) => {
     try {
@@ -248,8 +353,9 @@ export function createReportsRouter(io: Server) {
       );
 
       const actor = (req as express.Request & { user?: AuthUserPayload }).user;
+      const isClosingShift = shift.status === 'cerrado';
       recordAuditEvent(db, {
-        eventType: shift.status === 'cerrado' ? 'CASH_SHIFT_CLOSED' : 'CASH_SHIFT_OPENED',
+        eventType: isClosingShift ? 'CASH_SHIFT_CLOSED' : 'CASH_SHIFT_OPENED',
         actorId: actor?.id,
         actorName: actor?.name,
         actorRole: actor?.role,
@@ -262,10 +368,31 @@ export function createReportsRouter(io: Server) {
         }
       });
 
+      // Respaldo cifrado automático al cierre de cada turno (Caja Z)
+      let autoBackup: { fileName: string; sizeBytes: number; createdAt: string } | null = null;
+      if (isClosingShift) {
+        try {
+          const bk = createEncryptedSqliteBackup(db, { prefix: 'auto_z', maxRetention: 45 });
+          autoBackup = { fileName: bk.fileName, sizeBytes: bk.sizeBytes, createdAt: bk.createdAt };
+          recordAuditEvent(db, {
+            eventType: 'BACKUP_AUTO_CASH_CLOSE',
+            actorId: actor?.id,
+            actorName: actor?.name,
+            actorRole: actor?.role,
+            ip: getClientIp(req),
+            targetId: bk.fileName,
+            outcome: 'OK',
+            metadata: { shiftId: String(shift.id), sizeBytes: bk.sizeBytes }
+          });
+        } catch (bkErr: any) {
+          console.error('[Backup Auto Caja Z] Error generando respaldo automático:', bkErr?.message || bkErr);
+        }
+      }
+
       const rows = db.prepare('SELECT data FROM cash_shifts ORDER BY opened_at DESC').all() as { data: string }[];
       const allShifts = rows.map(r => JSON.parse(r.data));
       io.emit('cashShifts:updated', allShifts);
-      res.json({ success: true, shift });
+      res.json({ success: true, shift, autoBackup });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

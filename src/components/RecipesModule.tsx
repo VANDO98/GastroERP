@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   BookOpen,
   Plus,
@@ -9,6 +9,7 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { fetchPosFiscalConfigApi } from '../services/apiService';
 import type { Product, BomItem, QuickModifier, FlavorSlotConfig, ServingOptionConfig } from '../types';
 import { getEffectiveBomMultiplier, getServingEmoji } from '../lib/servingHelpers';
 import {
@@ -124,6 +125,7 @@ export const RecipesModule: React.FC = () => {
     menuConfig.lines[0]?.categories[0]?.id || ''
   );
   const [newProductPrice, setNewProductPrice] = useState<string>('12.00');
+  const [newProductTaxAffectation, setNewProductTaxAffectation] = useState<'10' | '20' | '30'>('10');
   const [newProductType, setNewProductType] = useState<'final' | 'intermedia' | 'base'>('final');
   const [newProductYieldUnit, setNewProductYieldUnit] = useState<'kg' | 'L' | 'und'>('kg');
   const [newBomItems, setNewBomItems] = useState<BomItem[]>([]);
@@ -139,7 +141,15 @@ export const RecipesModule: React.FC = () => {
   const [editProductName, setEditProductName] = useState<string>('');
   const [editProductShortName, setEditProductShortName] = useState<string>('');
   const [editProductPrice, setEditProductPrice] = useState<string>('');
+  const [editProductTaxAffectation, setEditProductTaxAffectation] = useState<'10' | '20' | '30'>('10');
   const [editProductDescription, setEditProductDescription] = useState<string>('');
+  const [showTaxAffectationConfig, setShowTaxAffectationConfig] = useState<boolean>(false);
+
+  useEffect(() => {
+    void fetchPosFiscalConfigApi()
+      .then(cfg => setShowTaxAffectationConfig(Boolean(cfg?.featureFlags?.enableFreeAndExempt)))
+      .catch(() => undefined);
+  }, []);
   const [editProductPrepNote, setEditProductPrepNote] = useState<string>('');
   const [editBomItems, setEditBomItems] = useState<BomItem[]>([]);
   const [editFlavorSlots, setEditFlavorSlots] = useState<FlavorSlotConfig[]>([]);
@@ -314,6 +324,7 @@ export const RecipesModule: React.FC = () => {
     setEditProductName(prod.name);
     setEditProductShortName(prod.shortName || prod.name);
     setEditProductPrice(prod.price.toString());
+    setEditProductTaxAffectation(prod.taxAffectation || '10');
     setEditProductDescription(prod.description || '');
     setEditProductPrepNote(prod.prepNote || '');
     setEditBomItems([...prod.recipeBom]);
@@ -365,6 +376,7 @@ export const RecipesModule: React.FC = () => {
       description: editProductDescription.trim(),
       prepNote: editProductPrepNote.trim() || undefined,
       price: parseFloat(editProductPrice) || selectedProduct.price,
+      taxAffectation: selectedProduct.recipeType === 'base' ? undefined : editProductTaxAffectation,
       targetCost: newCost,
       quickModifiers: editQuickModifiers,
       recipeBom: editBomItems,
@@ -417,6 +429,7 @@ export const RecipesModule: React.FC = () => {
     setNewProductDescription('');
     setNewProductPrepNote('');
     setNewProductPrice('12.00');
+    setNewProductTaxAffectation('10');
     setNewProductType('final');
     setNewBomItems([]);
     setNewFlavorSlots([]);
@@ -444,6 +457,7 @@ export const RecipesModule: React.FC = () => {
       description: newProductDescription.trim(),
       prepNote: newProductPrepNote.trim() || undefined,
       price: isSub ? 0 : (parseFloat(newProductPrice) || newRecipeSuggestedPrice30),
+      taxAffectation: isSub ? undefined : newProductTaxAffectation,
       targetCost: newRecipeEdibleCost,
       category: isSub ? 'cat-subrecetas-base' : newProductCategoryId,
       recipeType: newProductType,
@@ -473,7 +487,7 @@ export const RecipesModule: React.FC = () => {
   };
 
   return (
-    <div className={`flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`w-full min-w-0 p-4 sm:p-6 flex flex-col ${isLight ? 'bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Header */}
       <div className={`flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
         <div>
@@ -736,6 +750,16 @@ export const RecipesModule: React.FC = () => {
                   ) : (
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold border border-emerald-500/30">
                       Activa en POS
+                    </span>
+                  )}
+                  {selectedProduct.taxAffectation === '20' && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-700 font-bold border border-sky-500/30">
+                      Exonerado IGV (EXO)
+                    </span>
+                  )}
+                  {selectedProduct.taxAffectation === '30' && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 font-bold border border-indigo-500/30">
+                      Inafecto IGV (INA)
                     </span>
                   )}
                 </div>
@@ -1300,6 +1324,9 @@ export const RecipesModule: React.FC = () => {
         setNewProductLine={setNewProductLine}
         newProductPrice={newProductPrice}
         setNewProductPrice={setNewProductPrice}
+        showTaxAffectation={showTaxAffectationConfig}
+        newProductTaxAffectation={newProductTaxAffectation}
+        setNewProductTaxAffectation={setNewProductTaxAffectation}
         newProductYieldUnit={newProductYieldUnit}
         setNewProductYieldUnit={setNewProductYieldUnit}
         newProductSku={newProductSku}
@@ -1354,6 +1381,9 @@ export const RecipesModule: React.FC = () => {
         setEditProductShortName={setEditProductShortName}
         editProductPrice={editProductPrice}
         setEditProductPrice={setEditProductPrice}
+        showTaxAffectation={showTaxAffectationConfig}
+        editProductTaxAffectation={editProductTaxAffectation}
+        setEditProductTaxAffectation={setEditProductTaxAffectation}
         editProductPrepNote={editProductPrepNote}
         setEditProductPrepNote={setEditProductPrepNote}
         editProductDescription={editProductDescription}

@@ -12,6 +12,8 @@ import { createProtectedSecurityRouter, createPublicSecurityRouter } from './sec
 import { createReportsRouter } from './reports.js';
 import { createPosRouter } from './pos.js';
 import { createInventoryRouter } from './inventory.js';
+import { createFiscalAdminRouter } from './fiscalAdmin.js';
+import { createBillingRouter } from './billing.js';
 
 export { extractRequestToken, getClientIp, isAuthRequired, isSecureRequest, requireRoles };
 
@@ -32,6 +34,8 @@ export function createApiRouter(io: Server) {
   router.use(createReportsRouter(io));
   router.use(createPosRouter(io));
   router.use(createInventoryRouter(io));
+  router.use(createFiscalAdminRouter(io));
+  router.use(createBillingRouter(io));
 
   return router;
 }

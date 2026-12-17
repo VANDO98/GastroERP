@@ -301,7 +301,7 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
   });
 
   return (
-    <div className={`flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col ${isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`w-full min-w-0 p-4 sm:p-6 flex flex-col ${isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100'}`}>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-700/50">
         <div>
@@ -547,7 +547,7 @@ export const IngredientsModule: React.FC<IngredientsModuleProps> = ({ onNavigate
 
       {/* Tabla Maestra de Insumos */}
       <div className={`rounded-3xl border shadow-xl flex flex-col ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
-        <div className="overflow-auto max-h-[62vh] rounded-3xl">
+        <div className="w-full overflow-x-auto rounded-3xl">
           <table className="w-full text-xs text-left relative">
             <thead className={`text-[11px] uppercase tracking-wider font-extrabold border-b sticky top-0 z-10 shadow-sm backdrop-blur-md ${isLight ? 'bg-slate-100/95 text-slate-800 border-slate-200' : 'bg-slate-950/95 text-slate-300 border-slate-800'}`}>
               <tr>

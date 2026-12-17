@@ -121,7 +121,7 @@ export const SuppliersModule: React.FC = () => {
   );
 
   return (
-    <div className={`flex-1 overflow-y-auto p-3 sm:p-6 ${isLight ? 'bg-slate-100' : 'bg-slate-950'}`}>
+    <div className={`w-full min-w-0 p-3 sm:p-6 ${isLight ? 'bg-slate-100' : 'bg-slate-950'}`}>
       <div className={`max-w-5xl mx-auto space-y-5`}>
 
         {/* Header */}

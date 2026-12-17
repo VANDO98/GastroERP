@@ -3,7 +3,14 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { execSync, spawn } from 'node:child_process';
 import Database from 'better-sqlite3-multiple-ciphers';
-import { unwrapVaultDek } from '../security/vaultService.js';
+import {
+  clearRuntimeSecretsKey,
+  decryptSecret,
+  encryptSecret,
+  maskSecret,
+  setRuntimeSecretsKeyFromDek,
+  unwrapVaultDek
+} from '../security/vaultService.js';
 
 const TEST_PORT = Number(process.env.SMOKE_PORT || 3095);
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
@@ -94,12 +101,13 @@ async function run() {
     assert.notEqual(headBuf.toString('utf8'), 'SQLite format 3\0');
 
     let plainReadFailed = false;
+    const plainAttempt = new Database(dbFile, { readonly: true });
     try {
-      const plainAttempt = new Database(dbFile, { readonly: true });
       plainAttempt.prepare('SELECT count(*) FROM sqlite_master').get();
-      plainAttempt.close();
     } catch {
       plainReadFailed = true;
+    } finally {
+      plainAttempt.close();
     }
     assert.equal(plainReadFailed, true, 'El archivo cifrado NO debe poder leerse sin clave');
     console.log('6. Prueba negativa SQLCipher verificada (ilegible sin clave).');
@@ -490,7 +498,11 @@ async function run() {
     });
     assert.equal(sessListRes.status, 200);
     const sessList = (await sessListRes.json()) as Array<{ jti: string; userId: string }>;
-    const dupBSess = sessList.find(s => s.userId === 'usr-dup-b');
+    const dupBCookiePayloadRaw = decodeURIComponent(dupBCookie.split('=')[1] || '').split('.')[0] || '';
+    const dupBCookieParsed = JSON.parse(Buffer.from(dupBCookiePayloadRaw, 'base64url').toString('utf8')) as {
+      jti?: string;
+    };
+    const dupBSess = sessList.find(s => s.jti === dupBCookieParsed.jti) || sessList.find(s => s.userId === 'usr-dup-b');
     assert.ok(dupBSess?.jti, 'Debe existir sesión activa para usr-dup-b');
 
     const revokeSingleRes = await fetch(`${BASE_URL}/api/auth/sessions/${encodeURIComponent(dupBSess.jti)}/revoke`, {
@@ -699,6 +711,45 @@ async function run() {
       })
     });
     assert.equal(closeShiftRes.status, 200);
+    const closeShiftJson = (await closeShiftRes.json()) as {
+      autoBackup?: { fileName: string; sizeBytes: number } | null;
+    };
+    assert.ok(closeShiftJson.autoBackup?.fileName?.startsWith('auto_z_'), 'El cierre de Caja Z debe generar respaldo automático auto_z_*');
+    const autoBackupFile = path.join(dataDir, 'backups', closeShiftJson.autoBackup!.fileName);
+    assert.ok(fs.existsSync(autoBackupFile), 'El archivo de respaldo automático de Caja Z debe existir en disco');
+    assert.notEqual(
+      fs.readFileSync(autoBackupFile).subarray(0, 16).toString('utf8'),
+      'SQLite format 3\0',
+      'El respaldo automático de Caja Z debe estar cifrado con SQLCipher'
+    );
+
+    // Verificar blindaje MASTER_TECH: admin no puede crear/modificar cuentas técnicas; master_tech sí puede autenticarse
+    const adminCreateMaster = await fetch(`${BASE_URL}/api/auth/users`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ id: 'usr-hack-master', name: 'Intento Escalada', role: 'master_tech', pin: '112233', isActive: true })
+    });
+    assert.equal(adminCreateMaster.status, 403);
+
+    const masterLoginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ userId: 'usr-master-tech', pin: '999999' })
+    });
+    assert.equal(masterLoginRes.status, 200);
+    const masterLoginJson = (await masterLoginRes.json()) as { user: { id: string; role: string } };
+    assert.equal(masterLoginJson.user.role, 'master_tech');
+    const masterCookie = extractCookiePair(masterLoginRes);
+
+    // Verificar cifrado HKDF/AES-256-GCM de secretos fiscales en RAM
+    setRuntimeSecretsKeyFromDek(dekHex);
+    const sampleToken = 'apisunat_live_token_secret_89AF';
+    const encryptedToken = encryptSecret(sampleToken);
+    assert.ok(encryptedToken.startsWith('v1:') && !encryptedToken.includes(sampleToken));
+    assert.equal(decryptSecret(encryptedToken), sampleToken);
+    assert.equal(maskSecret(sampleToken), '••••89AF');
+    clearRuntimeSecretsKey();
+    assert.throws(() => decryptSecret(encryptedToken), /VAULT_LOCKED/);
 
     const fullAuditRes = await fetch(`${BASE_URL}/api/security/audit-logs?limit=100`, {
       headers: { Cookie: adminCookie2 }
@@ -711,12 +762,330 @@ async function run() {
       actorId?: string;
     }>;
     const eventTypes = new Set(fullLogs.map(l => l.event_type || l.eventType));
-    for (const requiredEvent of ['CASH_SHIFT_OPENED', 'ORDER_CREATED', 'WASTE_RECORDED', 'CASH_SHIFT_CLOSED']) {
+    for (const requiredEvent of [
+      'CASH_SHIFT_OPENED',
+      'ORDER_CREATED',
+      'WASTE_RECORDED',
+      'CASH_SHIFT_CLOSED',
+      'BACKUP_AUTO_CASH_CLOSE'
+    ]) {
       assert.ok(eventTypes.has(requiredEvent), `Falta evento de auditoría esperado: ${requiredEvent}`);
     }
     const orderCreatedLog = fullLogs.find(l => (l.event_type || l.eventType) === 'ORDER_CREATED');
     assert.equal(orderCreatedLog?.actor_id || orderCreatedLog?.actorId, 'usr-admin');
-    console.log('16. Casos borde (caja, mixto, lotes, merma) y trazabilidad operativa en auditoría verificados.');
+    console.log('16. Casos borde, backup automático Caja Z, blindaje MASTER_TECH, cifrado HKDF y auditoría verificados.');
+
+    // 16B. Fase 2 Fiscal: segregación admin vs master_tech (incluso en LAN abierta), enmascarado de token,
+    // highwater, restauración exclusiva MASTER_TECH, cuarentena fiscal y resincronización
+    const adminCompanyTry = await fetch(`${BASE_URL}/api/company-config`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ ruc: '20111222333', businessName: 'Intento Admin' })
+    });
+    assert.equal(adminCompanyTry.status, 403);
+
+    const adminCommercialUpdate = await fetch(`${BASE_URL}/api/company-config`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ tradeName: 'Sabor & Fruta Comercial', phone: '999888777' })
+    });
+    assert.equal(adminCommercialUpdate.status, 200);
+
+    const adminFiscalPut = await fetch(`${BASE_URL}/api/admin/fiscal/config`, {
+      method: 'PUT',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ ruc: '20111222333', igvRate: 0.1 })
+    });
+    assert.equal(adminFiscalPut.status, 403);
+
+    const adminSeriesPost = await fetch(`${BASE_URL}/api/admin/fiscal/series`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ docType: '03', series: 'B002', currentCorrelative: 0 })
+    });
+    assert.equal(adminSeriesPost.status, 403);
+
+    const adminRestoreTry = await fetch(`${BASE_URL}/api/admin/fiscal/restore-backup`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ fileName: closeShiftJson.autoBackup!.fileName })
+    });
+    assert.equal(adminRestoreTry.status, 403);
+
+    // Desactivar requireAuth (LAN abierta) y comprobar que MASTER_TECH sigue exigiendo autenticación y rol
+    const disableAuthRes = await fetch(`${BASE_URL}/api/auth/config`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ requireAuth: false })
+    });
+    assert.equal(disableAuthRes.status, 200);
+
+    const anonFiscalPut = await fetch(`${BASE_URL}/api/admin/fiscal/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ ruc: '20111222333' })
+    });
+    assert.equal(anonFiscalPut.status, 401);
+
+    const adminOpenLanPut = await fetch(`${BASE_URL}/api/admin/fiscal/config`, {
+      method: 'PUT',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ ruc: '20111222333' })
+    });
+    assert.equal(adminOpenLanPut.status, 403);
+
+    const reenableAuthRes = await fetch(`${BASE_URL}/api/auth/config`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ requireAuth: true })
+    });
+    assert.equal(reenableAuthRes.status, 200);
+
+    // master_tech guarda configuración fiscal con token APISUNAT cifrado y IGV 10%
+    const masterFiscalPut = await fetch(`${BASE_URL}/api/admin/fiscal/config`, {
+      method: 'PUT',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        ruc: '20601234567',
+        razonSocial: 'Sabor y Fruta SAC',
+        nombreComercial: 'Sabor & Fruta',
+        direccionFiscal: 'Av. Universitaria 4520',
+        ubigeo: '150106',
+        igvRate: 0.1,
+        billingMode: 'HYBRID',
+        providerCode: 'APISUNAT',
+        environment: 'SANDBOX',
+        apiToken: 'token_apisunat_secret_7788'
+      })
+    });
+    assert.equal(masterFiscalPut.status, 200);
+
+    // Admin lee fiscal config solo lectura y token enmascarado (nunca el secreto real)
+    const adminReadFiscal = await fetch(`${BASE_URL}/api/admin/fiscal/config`, {
+      headers: { Cookie: adminCookie2 }
+    });
+    assert.equal(adminReadFiscal.status, 200);
+    const adminFiscalRaw = await adminReadFiscal.text();
+    assert.ok(!adminFiscalRaw.includes('token_apisunat_secret_7788'), 'El API token nunca debe viajar en claro al frontend');
+    const adminFiscalJson = JSON.parse(adminFiscalRaw) as any;
+    assert.equal(adminFiscalJson.canEditFiscal, false);
+    assert.equal(adminFiscalJson.config.igvRate, 0.1);
+    assert.equal(adminFiscalJson.config.billingMode, 'HYBRID');
+    assert.equal(adminFiscalJson.config.hasToken, true);
+    assert.equal(adminFiscalJson.config.maskedToken, '••••7788');
+
+    // Adelantar serie B001 a 15 -> generar backup -> adelantar a 18 (simula emisiones post-backup) -> restaurar
+    const bump15 = await fetch(`${BASE_URL}/api/admin/fiscal/series/ser-b001`, {
+      method: 'PATCH',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ currentCorrelative: 15 })
+    });
+    assert.equal(bump15.status, 200);
+
+    const backupBeforeGap = await fetch(`${BASE_URL}/api/backup`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'X-Requested-With': 'GastroERP' }
+    });
+    assert.equal(backupBeforeGap.status, 200);
+    const backupGapJson = (await backupBeforeGap.json()) as { fileName: string };
+
+    const bump18 = await fetch(`${BASE_URL}/api/admin/fiscal/series/ser-b001`, {
+      method: 'PATCH',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ currentCorrelative: 18 })
+    });
+    assert.equal(bump18.status, 200);
+
+    // Restaurar backup antiguo: debe activar Cuarentena Fiscal y mostrar highwater 18 > backup 15
+    const masterRestoreRes = await fetch(`${BASE_URL}/api/admin/fiscal/restore-backup`, {
+      method: 'POST',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ fileName: backupGapJson.fileName })
+    });
+    if (masterRestoreRes.status !== 200) {
+      throw new Error(`restore-backup devolvió ${masterRestoreRes.status}: ${await masterRestoreRes.text()}`);
+    }
+    const restoreJson = (await masterRestoreRes.json()) as any;
+    assert.equal(restoreJson.needsCorrelativeResync, true);
+    assert.equal(restoreJson.highwater.B001, 18);
+
+    // Sondear correlativos sugeridos
+    const probeRes = await fetch(`${BASE_URL}/api/admin/fiscal/probe-correlatives`, {
+      method: 'POST',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' }
+    });
+    assert.equal(probeRes.status, 200);
+    const probeJson = (await probeRes.json()) as {
+      needsCorrelativeResync: boolean;
+      probes: Array<{ series: string; backupCorrelative: number; highwaterCorrelative: number; suggestedCorrelative: number }>;
+    };
+    assert.equal(probeJson.needsCorrelativeResync, true);
+    const b001Probe = probeJson.probes.find(p => p.series === 'B001');
+    assert.equal(b001Probe?.backupCorrelative, 15);
+    assert.equal(b001Probe?.highwaterCorrelative, 18);
+    assert.ok((b001Probe?.suggestedCorrelative ?? 0) >= 18);
+
+    // Confirmar correlativo menor al backup debe fallar (400)
+    const badConfirmRes = await fetch(`${BASE_URL}/api/admin/fiscal/confirm-correlatives`, {
+      method: 'POST',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        adjustments: [{ seriesId: 'ser-b001', confirmedCorrelative: 10 }],
+        reason: 'Intento retroceso inválido'
+      })
+    });
+    assert.equal(badConfirmRes.status, 400);
+
+    // Confirmar correlativo 19 levanta cuarentena fiscal
+    const okConfirmRes = await fetch(`${BASE_URL}/api/admin/fiscal/confirm-correlatives`, {
+      method: 'POST',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        adjustments: [{ seriesId: 'ser-b001', confirmedCorrelative: 19 }],
+        reason: 'Confirmado en panel APISUNAT tras restauración'
+      })
+    });
+    assert.equal(okConfirmRes.status, 200);
+    const okConfirmJson = (await okConfirmRes.json()) as any;
+    assert.equal(okConfirmJson.config.needsCorrelativeResync, false);
+
+    // Verificar auditoría de eventos fiscales + restauración
+    const fiscalAuditRes = await fetch(`${BASE_URL}/api/security/audit-logs?limit=50`, {
+      headers: { Cookie: masterCookie }
+    });
+    assert.equal(fiscalAuditRes.status, 200);
+    const fiscalLogs = (await fiscalAuditRes.json()) as Array<{ event_type?: string; eventType?: string }>;
+    const fiscalEventSet = new Set(fiscalLogs.map(l => l.event_type || l.eventType));
+    for (const ev of ['FISCAL_CONFIG_UPDATED', 'FISCAL_SERIES_UPDATED', 'BACKUP_RESTORED', 'FISCAL_CORRELATIVE_RESYNCED']) {
+      assert.ok(fiscalEventSet.has(ev), `Falta evento fiscal esperado en auditoría: ${ev}`);
+    }
+    console.log('17. Fase 2 Fiscal verificada: RBAC MASTER_TECH, token enmascarado, highwater, restore con cuarentena y resync.');
+
+    // 17B. Fase 3 Billing: series en 0 editables/borrables, emisión T001, conversión HYBRID, bloqueo doble facturación y void-and-reissue con PIN
+    const createSerTmp = await fetch(`${BASE_URL}/api/admin/fiscal/series`, {
+      method: 'POST',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ docType: '03', series: 'B009', currentCorrelative: 0, active: false })
+    });
+    assert.equal(createSerTmp.status, 200);
+    const createdSerJson = (await createSerTmp.json()) as { series: { id: string } };
+
+    // Renombrar serie B009 -> B010 (válido porque está en 0)
+    const renameSerRes = await fetch(`${BASE_URL}/api/admin/fiscal/series/${createdSerJson.series.id}`, {
+      method: 'PATCH',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ series: 'B010' })
+    });
+    assert.equal(renameSerRes.status, 200);
+
+    // Eliminar serie B010 en 0
+    const deleteSerRes = await fetch(`${BASE_URL}/api/admin/fiscal/series/${createdSerJson.series.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: masterCookie, 'X-Requested-With': 'GastroERP' }
+    });
+    assert.equal(deleteSerRes.status, 200);
+
+    // Intentar renombrar B001 (ya tiene correlativo 19) -> debe fallar 400
+    const renameUsedRes = await fetch(`${BASE_URL}/api/admin/fiscal/series/ser-b001`, {
+      method: 'PATCH',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ series: 'B099' })
+    });
+    assert.equal(renameUsedRes.status, 400);
+
+    // Configurar apiUrl local cerrada para que APISUNAT pase rápido a cola PENDING_SEND sin esperar internet
+    const setLocalProviderUrl = await fetch(`${BASE_URL}/api/admin/fiscal/config`, {
+      method: 'PUT',
+      headers: { Cookie: masterCookie, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ apiUrl: 'http://127.0.0.1:59999' })
+    });
+    assert.equal(setLocalProviderUrl.status, 200);
+
+    // Emitir Nota de Venta T001 sobre ord-smoke-ok
+    const emitTicketRes = await fetch(`${BASE_URL}/api/billing/emit`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ saleId: 'ord-smoke-ok', docType: '00' })
+    });
+    assert.equal(emitTicketRes.status, 200);
+    const emitTicketJson = (await emitTicketRes.json()) as { document: { id: string; fullNumber: string; status: string } };
+    assert.equal(emitTicketJson.document.fullNumber, 'T001-000001');
+    assert.equal(emitTicketJson.document.status, 'LOCAL_ONLY');
+
+    // Emitir segundo comprobante directo sobre la misma ord-smoke-ok -> 409 SALE_ALREADY_BILLED
+    const doubleEmitRes = await fetch(`${BASE_URL}/api/billing/emit`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ saleId: 'ord-smoke-ok', docType: '03' })
+    });
+    assert.equal(doubleEmitRes.status, 409);
+
+    // Convertir T001-000001 a Boleta B001 en modo HYBRID
+    const convertRes = await fetch(`${BASE_URL}/api/billing/documents/${emitTicketJson.document.id}/convert`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        targetDocType: '03',
+        customer: { docType: '1', docNumber: '12345678', name: 'Juan Pérez' }
+      })
+    });
+    assert.equal(convertRes.status, 200);
+    const convertJson = (await convertRes.json()) as {
+      document: { id: string; fullNumber: string; status: string; igvRate: number };
+    };
+    assert.equal(convertJson.document.fullNumber, 'B001-000020');
+    assert.equal(convertJson.document.igvRate, 0.1);
+    assert.equal(convertJson.document.status, 'PENDING_SEND');
+
+    // Doble conversión del mismo T001 debe fallar (409)
+    const doubleConvertRes = await fetch(`${BASE_URL}/api/billing/documents/${emitTicketJson.document.id}/convert`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({ targetDocType: '03' })
+    });
+    assert.equal(doubleConvertRes.status, 409);
+
+    // Anular y Reemitir B001-000020 -> Factura F001-000001: PIN de mozo/inválido -> 403; PIN admin ('753159') -> 200
+    const badVoidPin = await fetch(`${BASE_URL}/api/billing/documents/${convertJson.document.id}/void-and-reissue`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        approverPin: '4545',
+        reasonCode: '01',
+        reasonDescription: 'Cliente pidió Factura',
+        reissueTarget: {
+          docType: '01',
+          customer: { docType: '6', docNumber: '20100100100', name: 'Empresa Cliente SAC', address: 'Av. Lima 100' }
+        }
+      })
+    });
+    assert.equal(badVoidPin.status, 403);
+
+    const okVoidReissue = await fetch(`${BASE_URL}/api/billing/documents/${convertJson.document.id}/void-and-reissue`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie2, 'Content-Type': 'application/json', 'X-Requested-With': 'GastroERP' },
+      body: JSON.stringify({
+        approverPin: '753159',
+        reasonCode: '01',
+        reasonDescription: 'Cambio de Boleta a Factura',
+        reissueTarget: {
+          docType: '01',
+          customer: { docType: '6', docNumber: '20100100100', name: 'Empresa Cliente SAC', address: 'Av. Lima 100' }
+        }
+      })
+    });
+    assert.equal(okVoidReissue.status, 200);
+    const voidReissueJson = (await okVoidReissue.json()) as {
+      voidedDocument: { status: string };
+      creditNote: { docType: string; fullNumber: string };
+      reissuedDocument: { docType: string; fullNumber: string };
+    };
+    assert.equal(voidReissueJson.voidedDocument.status, 'VOIDED_NC');
+    assert.equal(voidReissueJson.creditNote.docType, '07');
+    assert.equal(voidReissueJson.creditNote.fullNumber, 'BC01-000001');
+    assert.equal(voidReissueJson.reissuedDocument.docType, '01');
+    assert.equal(voidReissueJson.reissuedDocument.fullNumber, 'F001-000001');
+    console.log('18. Fase 3 Billing verificada: series en 0 editables, T001->B001, anti-doble facturación y Anular+Reemitir con PIN.');
 
     // 16. Fuerza bruta al desbloqueo de bóveda (3 fallos -> 429 + lockedOutSeconds > 0)
     const lockForBrute = await fetch(`${BASE_URL}/api/vault/lock`, {

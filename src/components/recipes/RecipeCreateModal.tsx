@@ -54,6 +54,9 @@ export interface RecipeCreateModalProps {
   setNewProductLine: React.Dispatch<React.SetStateAction<string>>;
   newProductPrice: string;
   setNewProductPrice: React.Dispatch<React.SetStateAction<string>>;
+  showTaxAffectation?: boolean;
+  newProductTaxAffectation: '10' | '20' | '30';
+  setNewProductTaxAffectation: React.Dispatch<React.SetStateAction<'10' | '20' | '30'>>;
   newProductYieldUnit: 'kg' | 'L' | 'und';
   setNewProductYieldUnit: React.Dispatch<React.SetStateAction<'kg' | 'L' | 'und'>>;
   newProductSku: string;
@@ -113,6 +116,9 @@ export const RecipeCreateModal: React.FC<RecipeCreateModalProps> = ({
   setNewProductLine,
   newProductPrice,
   setNewProductPrice,
+  showTaxAffectation,
+  newProductTaxAffectation,
+  setNewProductTaxAffectation,
   newProductYieldUnit,
   setNewProductYieldUnit,
   newProductSku,
@@ -344,6 +350,23 @@ export const RecipeCreateModal: React.FC<RecipeCreateModalProps> = ({
                     </>
                   )}
                 </div>
+
+                {newProductType === 'final' && showTaxAffectation && (
+                  <div className="pt-1">
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Tratamiento Tributario (IGV automático en POS)
+                    </label>
+                    <select
+                      value={newProductTaxAffectation}
+                      onChange={e => setNewProductTaxAffectation(e.target.value as '10' | '20' | '30')}
+                      className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl p-2.5 text-xs font-semibold focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="10">Gravado con IGV (Estándar)</option>
+                      <option value="20">Exonerado de IGV (Ej. fruta fresca / Amazonía)</option>
+                      <option value="30">Inafecto de IGV</option>
+                    </select>
+                  </div>
+                )}
 
                 {newProductType === 'final' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

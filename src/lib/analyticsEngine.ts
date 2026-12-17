@@ -57,6 +57,10 @@ export interface AnalyticsInput {
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
   policy: ReplenishmentPolicyParams;
+  fiscalTax?: {
+    taxRegime: 'GENERAL' | 'MYPE_RESTAURANTE' | 'NRUS';
+    igvRate: number;
+  };
 }
 
 export interface MenuItemAnalysisRow {
@@ -82,6 +86,8 @@ export interface SalesAnalyticsReport {
   netSales: number;
   subtotalExTax: number;
   igvTotal: number;
+  taxRegime: 'GENERAL' | 'MYPE_RESTAURANTE' | 'NRUS';
+  igvRate: number;
   cogsTotal: number;
   grossProfit: number;
   foodCostPercent: number;
@@ -400,8 +406,13 @@ export function buildFullAnalyticsReport(input: AnalyticsInput): FullAnalyticsRe
     cashShifts,
     startDate,
     endDate,
-    policy
+    policy,
+    fiscalTax
   } = input;
+
+  const effectiveTaxRegime = fiscalTax?.taxRegime ?? 'GENERAL';
+  const effectiveIgvRate =
+    effectiveTaxRegime === 'NRUS' ? 0 : Number(fiscalTax?.igvRate ?? 0.18);
 
   const ingredientsMap = new Map(ingredients.map(i => [i.id, i]));
   const productsMap = new Map<string, Product>();
@@ -475,8 +486,20 @@ export function buildFullAnalyticsReport(input: AnalyticsInput): FullAnalyticsRe
 
     const total = Number(order.total) || 0;
     const disc = Number(order.discountAmount) || 0;
-    const sub = Number(order.subtotal) > 0 ? Number(order.subtotal) : total / 1.18;
-    const tax = Number(order.tax) > 0 ? Number(order.tax) : total - sub;
+    let sub = total;
+    let tax = 0;
+    if (effectiveTaxRegime !== 'NRUS' && order.taxRegime !== 'NRUS' && order.igvRate !== 0) {
+      const rate = order.igvRate !== undefined ? order.igvRate : effectiveIgvRate;
+      if (rate > 0) {
+        if (order.igvRate !== undefined && Number(order.subtotal) > 0) {
+          sub = Number(order.subtotal);
+          tax = Number(order.tax) || Number((total - sub).toFixed(2));
+        } else {
+          sub = Number((total / (1 + rate)).toFixed(2));
+          tax = Number((total - sub).toFixed(2));
+        }
+      }
+    }
     const foodCost = Number(order.totalFoodCost) || 0;
 
     netSales += total;
@@ -654,6 +677,8 @@ export function buildFullAnalyticsReport(input: AnalyticsInput): FullAnalyticsRe
     netSales,
     subtotalExTax,
     igvTotal,
+    taxRegime: effectiveTaxRegime,
+    igvRate: effectiveIgvRate,
     cogsTotal,
     grossProfit,
     foodCostPercent,

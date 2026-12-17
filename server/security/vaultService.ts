@@ -242,3 +242,81 @@ export function rotateMasterPassword(
   };
   saveVaultEnvelope(updated);
 }
+
+// ============================================================================
+// CIFRADO DE SECRETOS EN RAM (API TOKENS SUNAT) DERIVADO DE LA DEK VÍA HKDF
+// ============================================================================
+
+const SECRETS_HKDF_SALT = Buffer.from('gastroerp-vault-hkdf-salt-v1', 'utf8');
+const SECRETS_HKDF_INFO = Buffer.from('gastroerp-fiscal-secrets-v1', 'utf8');
+let runtimeSecretsKey: Buffer | null = null;
+
+export function setRuntimeSecretsKeyFromDek(dekHex: string): void {
+  if (!/^[0-9a-fA-F]{64}$/.test(dekHex)) {
+    throw new Error('DEK inválida para derivar clave de secretos.');
+  }
+  clearRuntimeSecretsKey();
+  const derived = crypto.hkdfSync(
+    'sha256',
+    Buffer.from(dekHex, 'hex'),
+    SECRETS_HKDF_SALT,
+    SECRETS_HKDF_INFO,
+    32
+  );
+  runtimeSecretsKey = Buffer.from(derived);
+}
+
+export function clearRuntimeSecretsKey(): void {
+  if (runtimeSecretsKey) {
+    runtimeSecretsKey.fill(0);
+    runtimeSecretsKey = null;
+  }
+}
+
+export function isSecretsKeyReady(): boolean {
+  return runtimeSecretsKey !== null;
+}
+
+export function encryptSecret(plainText: string): string {
+  if (!runtimeSecretsKey) {
+    throw new Error('VAULT_LOCKED: La bóveda debe estar desbloqueada para cifrar secretos.');
+  }
+  const clean = String(plainText || '');
+  if (!clean) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', runtimeSecretsKey, iv);
+  const encrypted = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `v1:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecret(cipherText: string): string {
+  if (!runtimeSecretsKey) {
+    throw new Error('VAULT_LOCKED: La bóveda debe estar desbloqueada para descifrar secretos.');
+  }
+  const raw = String(cipherText || '').trim();
+  if (!raw) return '';
+  const parts = raw.split(':');
+  if (parts.length !== 4 || parts[0] !== 'v1') {
+    throw new Error('Formato de secreto cifrado inválido.');
+  }
+  const [, ivHex, authTagHex, dataHex] = parts;
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    runtimeSecretsKey,
+    Buffer.from(ivHex, 'hex')
+  );
+  decipher.setAuthTag(Buffer.from(authTagHex, 'hex'));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(dataHex, 'hex')),
+    decipher.final()
+  ]);
+  return plain.toString('utf8');
+}
+
+export function maskSecret(plainText: string): string {
+  const clean = String(plainText || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '••••';
+  return `••••${clean.slice(-4)}`;
+}

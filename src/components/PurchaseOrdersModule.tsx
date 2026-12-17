@@ -532,7 +532,7 @@ export const PurchaseOrdersModule: React.FC = () => {
   };
 
   return (
-    <div className={`flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 animate-in fade-in ${
+    <div className={`w-full min-w-0 p-4 sm:p-6 lg:p-8 space-y-6 animate-in fade-in ${
       isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'
     }`}>
       {/* Cabecera Principal */}
@@ -677,7 +677,7 @@ export const PurchaseOrdersModule: React.FC = () => {
       <div className={`rounded-3xl border shadow-sm flex flex-col ${
         isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
       }`}>
-        <div className="overflow-auto max-h-[62vh] rounded-3xl">
+        <div className="w-full overflow-x-auto rounded-3xl">
           <table className="w-full text-left border-collapse text-xs relative">
             <thead className="sticky top-0 z-10 shadow-sm">
               <tr className={`border-b text-[10px] font-black uppercase tracking-wider backdrop-blur-md ${

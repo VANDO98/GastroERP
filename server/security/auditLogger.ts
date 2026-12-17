@@ -21,7 +21,16 @@ export type SecurityAuditEventType =
   | 'CASH_SHIFT_CLOSED'
   | 'ORDER_CREATED'
   | 'WASTE_RECORDED'
-  | 'INGREDIENTS_SYNCED';
+  | 'INGREDIENTS_SYNCED'
+  | 'FISCAL_CONFIG_UPDATED'
+  | 'FISCAL_SERIES_UPDATED'
+  | 'FISCAL_CORRELATIVE_RESYNCED'
+  | 'CPE_EMITTED'
+  | 'CPE_CONVERTED_FROM_TICKET'
+  | 'CPE_REISSUED'
+  | 'CPE_VOIDED_NC'
+  | 'BACKUP_AUTO_CASH_CLOSE'
+  | 'BACKUP_RESTORED';
 
 export interface AuditEventInput {
   eventType: SecurityAuditEventType;

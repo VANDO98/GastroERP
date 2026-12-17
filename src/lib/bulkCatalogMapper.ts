@@ -173,6 +173,13 @@ export const RECIPE_MASTER_COLUMNS: StyledTemplateColumn[] = [
   { key: 'shortName', header: 'Nombre Corto POS/KDS', required: false, width: 22 },
   { key: 'yieldUnit', header: 'Unidad Rendimiento (kg/L/und)', required: false, width: 25, aliases: ['unidad rendimiento'] },
   { key: 'isActive', header: 'Activa en POS (SI/NO)', required: false, width: 20, aliases: ['activa'] },
+  {
+    key: 'taxAffectation',
+    header: 'Afectación Tributaria (GRAVADO/EXONERADO/INAFECTO)',
+    required: false,
+    width: 38,
+    aliases: ['afectacion tributaria', 'afectacion', 'igv', 'tributo']
+  },
   { key: 'description', header: 'Descripción Comercial', required: false, width: 34 },
   { key: 'prepNote', header: 'Nota Preparación KDS', required: false, width: 30 }
 ];
@@ -1038,7 +1045,8 @@ export function buildRecipesTemplateWorkbook(params: {
     { values: ['REGLA', 'Tipo de Receta válidos', 'final (plato/bebida vendible)  |  subreceta (base intermedia, ej. pulpas o premezclas SUB-xxx)'], isSample: false },
     { values: ['REGLA', 'Descartables por Presentación', 'Usa formato CODIGO:CANTIDAD separados por coma. Ej: DES-VASO:1, DES-TAPA:1'], isSample: false },
     { values: ['REGLA', 'Tipo Acción Modificadores', 'nota (sin descuento)  |  excluir (anula insumo del BOM, ej. Sin Azúcar)  |  adicionar (topping con costo/stock)'], isSample: false },
-    { values: ['REGLA', 'Dibujo Visual POS', 'auto (infiere por nombre)  |  vaso  |  jarra  |  plato  |  llevar'], isSample: false }
+    { values: ['REGLA', 'Dibujo Visual POS', 'auto (infiere por nombre)  |  vaso  |  jarra  |  plato  |  llevar'], isSample: false },
+    { values: ['REGLA', 'Afectación Tributaria (Opcional)', 'GRAVADO o 10 (por defecto)  |  EXONERADO o 20  |  INAFECTO o 30'], isSample: false }
   ];
 
   categories
@@ -1087,6 +1095,13 @@ export function buildRecipesTemplateWorkbook(params: {
             product.shortName || product.name,
             product.yieldUnit || '',
             product.isActive !== false ? 'SI' : 'NO',
+            product.recipeType === 'base' || product.recipeType === 'intermedia'
+              ? ''
+              : product.taxAffectation === '20'
+              ? 'EXONERADO'
+              : product.taxAffectation === '30'
+              ? 'INAFECTO'
+              : 'GRAVADO',
             product.description || '',
             product.prepNote || ''
           ]
@@ -1104,6 +1119,7 @@ export function buildRecipesTemplateWorkbook(params: {
               'Pulpa Maracuyá',
               'L',
               'SI',
+              '',
               'Base concentrada para 1 L',
               'Licuar y tamizar sin pepas'
             ]
@@ -1120,6 +1136,7 @@ export function buildRecipesTemplateWorkbook(params: {
               'Maracuyá',
               '',
               'SI',
+              'GRAVADO',
               'Maracuyá natural refrescante',
               'Servir bien frío con hielo'
             ]
@@ -1291,8 +1308,17 @@ interface RawRecipeDraft {
   shortName: string;
   yieldUnit?: MeasurementUnit;
   isActive: boolean;
+  taxAffectation?: '10' | '20' | '30';
   description: string;
   prepNote?: string;
+}
+
+function parseTaxAffectationCell(raw: string): '10' | '20' | '30' | null {
+  const token = normalizeHeaderToken(raw);
+  if (!token || ['gravado', 'gravada', 'igv', '10', 'onerosa'].includes(token)) return '10';
+  if (['exonerado', 'exonerada', 'exo', '20'].includes(token)) return '20';
+  if (['inafecto', 'inafecta', 'ina', '30'].includes(token)) return '30';
+  return null;
 }
 
 export function parseRecipesBulkWorkbook(params: {
@@ -1418,6 +1444,16 @@ export function parseRecipesBulkWorkbook(params: {
         return;
       }
 
+      const taxAffectation = parseTaxAffectationCell(rec.values.taxAffectation || '');
+      if (taxAffectation === null) {
+        errors.push({
+          sheet: masterSheet.name,
+          row: rec.rowNumber,
+          message: `Afectación Tributaria inválida ("${rec.values.taxAffectation}"). Usa GRAVADO (10), EXONERADO (20) o INAFECTO (30).`
+        });
+        return;
+      }
+
       drafts.set(upperSku, {
         rowNumber: rec.rowNumber,
         sku,
@@ -1429,6 +1465,7 @@ export function parseRecipesBulkWorkbook(params: {
         shortName: rec.values.shortName.trim() || name,
         yieldUnit,
         isActive,
+        taxAffectation: recipeType === 'base' ? undefined : taxAffectation,
         description: rec.values.description.trim(),
         prepNote: rec.values.prepNote.trim() || undefined
       });
@@ -1949,6 +1986,7 @@ export function parseRecipesBulkWorkbook(params: {
       category: category.id,
       recipeType: draft.recipeType,
       isActive: draft.isActive,
+      taxAffectation: isSub ? undefined : draft.taxAffectation || '10',
       yieldUnit: isSub ? draft.yieldUnit || 'kg' : undefined,
       ui: existing?.ui || {
         color: isSub ? 'purple' : line.id.includes('fria') ? 'cyan' : 'rose',

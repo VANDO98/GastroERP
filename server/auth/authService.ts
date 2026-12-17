@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3-multiple-ciphers';
 
-export type StaffRole = 'admin' | 'caja' | 'mozo' | 'barra';
+export type StaffRole = 'master_tech' | 'admin' | 'caja' | 'mozo' | 'barra';
 
 export interface AuthUserPayload {
   id: string;

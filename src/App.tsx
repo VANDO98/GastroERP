@@ -37,6 +37,9 @@ const PurchaseOrdersModule = lazy(() =>
 const ToppingsMasterModule = lazy(() =>
   import('./components/ToppingsMasterModule').then(m => ({ default: m.ToppingsMasterModule }))
 );
+const BillingModule = lazy(() =>
+  import('./components/BillingModule').then(m => ({ default: m.BillingModule }))
+);
 const SettingsModule = lazy(() => import('./components/SettingsModule').then(m => ({ default: m.SettingsModule })));
 
 function AppContent() {
@@ -209,7 +212,13 @@ function AppContent() {
       )}
 
       {/* Contenedor dinámico con carga diferida por módulo */}
-      <main className="flex-1 flex flex-col overflow-hidden min-h-0 pb-14 sm:pb-0">
+      <main
+        className={
+          activeTab === 'pos'
+            ? 'flex-1 flex flex-col overflow-hidden min-h-0 min-w-0 pb-14 sm:pb-0'
+            : 'flex-1 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 pb-14 sm:pb-0'
+        }
+      >
         <Suspense fallback={lazyFallback}>
           {activeTab === 'pos' && <PosModule onNavigateToCash={() => setActiveTab('sales-history')} />}
           {activeTab === 'kds' && <KdsModule />}
@@ -225,6 +234,7 @@ function AppContent() {
           {activeTab === 'purchases-mobile' && <PurchasesModule />}
           {activeTab === 'production' && <ProductionWasteModule />}
           {activeTab === 'suppliers' && <SuppliersModule />}
+          {activeTab === 'billing' && canAccessTab(currentUser?.role, 'billing') && <BillingModule />}
           {activeTab === 'settings' && <SettingsModule />}
         </Suspense>
       </main>

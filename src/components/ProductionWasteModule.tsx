@@ -404,7 +404,7 @@ export const ProductionWasteModule: React.FC = () => {
   const totalWasteLossSol = filteredWastes.reduce((acc, curr) => acc + curr.costLost, 0);
 
   return (
-    <div className={'flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
+    <div className={'w-full min-w-0 p-4 sm:p-6 flex flex-col ' + (isLight ? 'bg-slate-100 text-slate-800' : 'bg-slate-950 text-slate-100')}>
       {/* Notificación Toast */}
       {notificationMsg && (
         <div className="fixed top-5 right-5 z-50 bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 text-xs font-black animate-bounce">

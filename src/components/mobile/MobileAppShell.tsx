@@ -29,8 +29,8 @@ export type MobileMainTab = 'pos' | 'kds';
 
 function canUseMobileTab(role: StaffRole | undefined | null, tab: MobileMainTab): boolean {
   if (!role) return true;
-  if (tab === 'pos') return role === 'admin' || role === 'caja' || role === 'mozo';
-  return role === 'admin' || role === 'caja' || role === 'mozo' || role === 'barra';
+  if (tab === 'pos') return role === 'master_tech' || role === 'admin' || role === 'caja' || role === 'mozo';
+  return role === 'master_tech' || role === 'admin' || role === 'caja' || role === 'mozo' || role === 'barra';
 }
 
 export const MobileAppShell: React.FC = () => {
