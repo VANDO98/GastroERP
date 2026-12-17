@@ -7,6 +7,55 @@ import type {
 } from '../types';
 import { getEffectiveBomMultiplier } from './servingHelpers';
 
+export const DEFAULT_ICE_CREAM_DENSITY_KG_PER_L = 0.63;
+
+/**
+ * Convierte una cantidad desde la unidad de receta/slot (`fromUnit`: kg, g, L, ml, und)
+ * hacia la unidad base del insumo en inventario (`toUnit`: kg, L, und).
+ * Evita asumir 1 L = 1 kg en insumos con densidad distinta (ej. helado artesanal ~0.63 kg/L).
+ */
+export function convertRecipeUnitToIngredientUnit(
+  qty: number,
+  fromUnit?: string,
+  toUnit?: string,
+  densityKgPerL?: number | null
+): number {
+  const cleanQty = Number(qty || 0);
+  if (!Number.isFinite(cleanQty) || cleanQty === 0) return 0;
+
+  const norm = (u?: string): { base: 'kg' | 'L' | 'und' | 'other'; factor: number } => {
+    const clean = String(u || '').trim().toLowerCase();
+    if (clean === 'kg' || clean === 'kgm') return { base: 'kg', factor: 1 };
+    if (clean === 'g' || clean === 'gr' || clean === 'grm') return { base: 'kg', factor: 0.001 };
+    if (clean === 'l' || clean === 'lt' || clean === 'ltr') return { base: 'L', factor: 1 };
+    if (clean === 'ml' || clean === 'mlt') return { base: 'L', factor: 0.001 };
+    if (clean === 'und' || clean === 'niu' || clean === 'u') return { base: 'und', factor: 1 };
+    return { base: 'other', factor: 1 };
+  };
+
+  const src = norm(fromUnit);
+  const dst = norm(toUnit || fromUnit);
+  if (src.base === 'other' || dst.base === 'other') return cleanQty;
+
+  const baseQty = cleanQty * src.factor;
+  if (src.base === dst.base) {
+    return Number((baseQty / dst.factor).toFixed(4));
+  }
+
+  const effectiveDensity =
+    densityKgPerL !== undefined && densityKgPerL !== null && Number(densityKgPerL) > 0
+      ? Number(densityKgPerL)
+      : DEFAULT_ICE_CREAM_DENSITY_KG_PER_L;
+
+  if (src.base === 'L' && dst.base === 'kg') {
+    return Number(((baseQty * effectiveDensity) / dst.factor).toFixed(4));
+  }
+  if (src.base === 'kg' && dst.base === 'L') {
+    return Number((baseQty / effectiveDensity / dst.factor).toFixed(4));
+  }
+  return cleanQty;
+}
+
 export interface ItemDeductionEntry {
   ingredientId: string;
   totalQty: number;
@@ -177,7 +226,12 @@ export function computeOrderItemDeductions({
         if (isExcludedIngredient(targetId, ing?.name)) return;
         perUnitEntries.push({
           ingredientId: targetId,
-          qtyPerUnit: quantity * ci.quantity,
+          qtyPerUnit: convertRecipeUnitToIngredientUnit(
+            quantity * ci.quantity,
+            bom.unit,
+            ing?.unit,
+            ing?.densityKgPerL
+          ),
           isDisposable: isDisp
         });
       });
@@ -193,19 +247,30 @@ export function computeOrderItemDeductions({
       if (isExcludedIngredient(targetId, ing?.name)) return;
       perUnitEntries.push({
         ingredientId: targetId,
-        qtyPerUnit: isDisp ? quantity : quantity * bomMult,
+        qtyPerUnit: convertRecipeUnitToIngredientUnit(
+          isDisp ? quantity : quantity * bomMult,
+          bom.unit,
+          ing?.unit,
+          ing?.densityKgPerL
+        ),
         isDisposable: isDisp
       });
     });
   }
 
-  // Slots dinámicos (ej. bolas de helado, panes, proteínas) escalados por presentación
+  // Slots dinámicos (ej. bolas de helado, panes, proteínas) escalados por presentación y convertidos a unidad del insumo
   if (item.selectedSlots && item.selectedSlots.length > 0) {
     item.selectedSlots.forEach(slot => {
       if (slot.ingredientId && slot.quantity > 0) {
+        const ing = ingredientsList.find(i => i.id === slot.ingredientId);
         perUnitEntries.push({
           ingredientId: slot.ingredientId,
-          qtyPerUnit: slot.quantity * bomMult,
+          qtyPerUnit: convertRecipeUnitToIngredientUnit(
+            slot.quantity * bomMult,
+            slot.unit,
+            ing?.unit,
+            ing?.densityKgPerL
+          ),
           isDisposable: false
         });
       }
@@ -236,7 +301,17 @@ export function computeOrderItemDeductions({
 
     const effectiveIngredientId = mod.selectedVariantIngredientId || mod.ingredientId;
     if (effectiveIngredientId && mod.quantity && mod.quantity > 0) {
-      perUnitEntries.push({ ingredientId: effectiveIngredientId, qtyPerUnit: mod.quantity, isDisposable: false });
+      const ing = ingredientsList.find(i => i.id === effectiveIngredientId);
+      perUnitEntries.push({
+        ingredientId: effectiveIngredientId,
+        qtyPerUnit: convertRecipeUnitToIngredientUnit(
+          mod.quantity,
+          mod.unit,
+          ing?.unit,
+          ing?.densityKgPerL
+        ),
+        isDisposable: false
+      });
       return;
     }
     if (masterTop) {

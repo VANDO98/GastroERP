@@ -9,6 +9,7 @@ import {
   DollarSign
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { computeOrderItemDeductions } from '../lib/fifoEngine';
 
 export interface KardexMovement {
   id: string;
@@ -32,6 +33,8 @@ export const KardexModule: React.FC = () => {
     orders,
     batches,
     wastes,
+    menuConfig,
+    toppingsMaster,
     themeMode
   } = useApp();
   const isLight = themeMode !== 'dark';
@@ -44,6 +47,11 @@ export const KardexModule: React.FC = () => {
   const selectedIng = ingredients.find(i => i.id === selectedIngId) || ingredients[0];
 
   // Construir cronológicamente todos los movimientos del insumo
+  const allMenuProducts = useMemo(
+    () => menuConfig.lines.flatMap(l => l.categories.flatMap(c => c.products)),
+    [menuConfig]
+  );
+
   const allMovements = useMemo(() => {
     if (!selectedIng) return [];
     const targetId = selectedIng.id;
@@ -109,23 +117,21 @@ export const KardexModule: React.FC = () => {
       });
     });
 
-    // 4. Salidas por Ventas de Salón / Para Llevar (Recetas BOM consumidas)
+    // 4. Salidas por Ventas de Salón / Para Llevar (BOM + slots de helado + modificadores + presentaciones)
     orders.forEach(order => {
       let qtyConsumed = 0;
-      const isTargetSugar = targetId.includes('azucar') || selectedIng.name.toLowerCase().includes('azucar') || selectedIng.name.toLowerCase().includes('azúcar');
 
       order.items.forEach(orderItem => {
-        const hasSinAzucar = orderItem.selectedModifiers?.some(
-          m => m.id === 'mod-sin-azucar' || m.label.toLowerCase().includes('sin azucar') || m.label.toLowerCase().includes('sin azúcar')
-        );
-
-        orderItem.recipeBom.forEach(bom => {
-          if (bom.ingredientId === targetId) {
-            // Regla estricta: si el cliente pidió Sin Azúcar, anula el consumo de azúcar
-            if (hasSinAzucar && isTargetSugar) {
-              return;
-            }
-            qtyConsumed += bom.quantity * orderItem.quantity;
+        const { entries } = computeOrderItemDeductions({
+          item: orderItem,
+          ingredientsList: ingredients,
+          allProducts: allMenuProducts,
+          toppingsMaster,
+          enableDisposables: true
+        });
+        entries.forEach(entry => {
+          if (entry.ingredientId === targetId) {
+            qtyConsumed += entry.totalQty;
           }
         });
       });
@@ -217,7 +223,7 @@ export const KardexModule: React.FC = () => {
 
     // Invertir para mostrar el más reciente arriba en la vista del usuario
     return finalMoves.reverse();
-  }, [selectedIng, detailedInvoices, orders, batches, wastes]);
+  }, [selectedIng, detailedInvoices, orders, batches, wastes, ingredients, allMenuProducts, toppingsMaster]);
 
   // Filtrado temporal
   const filteredMovements = useMemo(() => {

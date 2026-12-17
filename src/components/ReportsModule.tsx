@@ -34,6 +34,7 @@ import {
 } from '../lib/reportExporter';
 import { IngredientFullEditorModal } from './IngredientFullEditorModal';
 import { fetchPosFiscalConfigApi, socket, type TaxRegime } from '../services/apiService';
+import { NrusMonthlyLimitBanner } from './NrusMonthlyLimitBanner';
 
 type ReportTab = 'sales' | 'demand' | 'inventory' | 'purchases';
 type DatePreset = 'today' | '7d' | '30d' | 'month' | 'all' | 'custom';
@@ -812,6 +813,9 @@ export const ReportsModule: React.FC = () => {
       {/* ===================== PESTAÑA 1: VENTAS & INGENIERÍA DE MENÚ ===================== */}
       {activeTab === 'sales' && (
         <div className="space-y-5">
+          {fiscalTax.taxRegime === 'NRUS' && (
+            <NrusMonthlyLimitBanner isLight={themeMode !== 'dark'} />
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className={`p-4 rounded-2xl border ${cardBg}`}>
               <span className={`text-[10px] uppercase font-bold ${mutedText}`}>Venta Neta del Período</span>

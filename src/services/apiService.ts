@@ -451,6 +451,8 @@ export interface FiscalConfigDto {
   needsCorrelativeResync: boolean;
   isLockedByMaster: boolean;
   featureFlags: FiscalFeatureFlags;
+  allowInternalTicketRoles?: string[];
+  nrusCategory?: 1 | 2;
   updatedAt: string | null;
 }
 
@@ -478,6 +480,8 @@ export interface PosFiscalConfigDto {
   environment: FiscalEnvironment;
   needsCorrelativeResync: boolean;
   featureFlags?: FiscalFeatureFlags;
+  allowInternalTicketRoles?: string[];
+  nrusCategory?: 1 | 2;
   fiscalEnvironmentWarning?: string | null;
   activeDocTypes: AllSeriesDocType[];
   activeSeries: Array<{ docType: AllSeriesDocType; series: string; currentCorrelative: number }>;
@@ -512,6 +516,7 @@ export interface ElectronicDocumentDto {
   retryCount: number;
   nextRetryAt: string | null;
   lastError: string;
+  voidReferenceId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -534,8 +539,24 @@ export interface CorrelativeProbeItemDto {
   probeStatus: string;
 }
 
+export interface NrusMonthlySummaryDto {
+  month: string;
+  taxRegime: TaxRegime;
+  category: 1 | 2;
+  limit: number;
+  monthlySales: number;
+  monthlyPurchases: number;
+  governingAmount: number;
+  percentUsed: number;
+  alertLevel: 'OK' | 'WARNING_85' | 'CRITICAL_90' | 'EXCEEDED';
+}
+
 export async function fetchPosFiscalConfigApi() {
   return apiFetch<PosFiscalConfigDto>('/billing/pos-config');
+}
+
+export async function fetchNrusMonthlySummaryApi() {
+  return apiFetch<NrusMonthlySummaryDto>('/billing/nrus-monthly-summary');
 }
 
 export async function fetchBillingPendingSummaryApi() {
@@ -564,6 +585,8 @@ export async function saveFiscalAdminConfigApi(payload: {
   clearPadronToken?: boolean;
   isLockedByMaster?: boolean;
   featureFlags?: Partial<FiscalFeatureFlags>;
+  allowInternalTicketRoles?: string[];
+  nrusCategory?: 1 | 2;
 }) {
   return apiFetch<{ success: boolean; config: FiscalConfigDto; companyConfig: any }>('/admin/fiscal/config', {
     method: 'PUT',
@@ -730,6 +753,20 @@ export async function reissueRejectedCpeApi(
     {
       method: 'POST',
       body: JSON.stringify(payload)
+    }
+  );
+}
+
+export async function resolveVoidPendingApi(
+  id: string,
+  resolution: 'confirm_void' | 'revert_accepted',
+  reason?: string
+) {
+  return apiFetch<{ success: boolean; document: ElectronicDocumentDto }>(
+    `/billing/documents/${encodeURIComponent(id)}/resolve-void-pending`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ resolution, reason })
     }
   );
 }

@@ -171,6 +171,20 @@ export function serializeIngredientMetadata(ing: any): string {
   if (Array.isArray(ing.presentations) && ing.presentations.length > 0) {
     payload.presentations = ing.presentations;
   }
+  if (ing.densityKgPerL !== undefined && ing.densityKgPerL !== null && Number(ing.densityKgPerL) > 0) {
+    payload.densityKgPerL = Number(ing.densityKgPerL);
+  }
+  if (
+    ing.purchasePresentation &&
+    typeof ing.purchasePresentation === 'object' &&
+    ing.purchasePresentation.label &&
+    Number(ing.purchasePresentation.baseUnitsPerPack) > 0
+  ) {
+    payload.purchasePresentation = {
+      label: String(ing.purchasePresentation.label).trim().slice(0, 80),
+      baseUnitsPerPack: Number(ing.purchasePresentation.baseUnitsPerPack)
+    };
+  }
   return JSON.stringify(payload);
 }
 

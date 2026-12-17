@@ -758,6 +758,14 @@ export function initDatabase() {
       if (!fiscalCols.some(c => c.name === 'padron_token_encrypted')) {
         db.prepare("ALTER TABLE fiscal_config ADD COLUMN padron_token_encrypted TEXT NOT NULL DEFAULT ''").run();
       }
+      if (!fiscalCols.some(c => c.name === 'allow_internal_ticket_roles')) {
+        db.prepare(
+          `ALTER TABLE fiscal_config ADD COLUMN allow_internal_ticket_roles TEXT NOT NULL DEFAULT '["admin","master_tech"]'`
+        ).run();
+      }
+      if (!fiscalCols.some(c => c.name === 'nrus_category')) {
+        db.prepare('ALTER TABLE fiscal_config ADD COLUMN nrus_category INTEGER NOT NULL DEFAULT 1').run();
+      }
       // Inferir MYPE si tenía igv_rate ~0.10 o 0.105 heredado de versión previa
       db.prepare(
         "UPDATE fiscal_config SET tax_regime = 'MYPE_RESTAURANTE' WHERE tax_regime = 'GENERAL' AND igv_rate > 0.05 AND igv_rate < 0.15"

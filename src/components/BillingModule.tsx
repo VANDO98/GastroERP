@@ -31,6 +31,7 @@ import {
   reissueRejectedCpeApi,
   voidBillingDocumentApi,
   voidAndReissueBillingDocumentApi,
+  resolveVoidPendingApi,
   lookupPadronCustomerApi,
   DEFAULT_FISCAL_FEATURE_FLAGS,
   type DispatchGuideDto,
@@ -42,6 +43,7 @@ import {
   type FiscalFeatureFlags,
   type TaxRegime
 } from '../services/apiService';
+import { NrusMonthlyLimitBanner } from './NrusMonthlyLimitBanner';
 import { BillingReceiptModal, getDocTypeTitle, getSunatStatusLabel } from './BillingReceiptModal';
 import {
   DispatchGuidesPanel,
@@ -117,8 +119,10 @@ function buildCustomerPayload(
 }
 
 export const BillingModule: React.FC = () => {
-  const { companyConfig, themeMode } = useApp();
+  const { companyConfig, themeMode, currentUser } = useApp();
   const isLight = themeMode !== 'dark';
+  const canResolveDirectVoid =
+    !currentUser || currentUser.role === 'admin' || currentUser.role === 'master_tech';
 
   const [subTab, setSubTab] = useState<BillingSubTab>('all');
   const [docs, setDocs] = useState<ElectronicDocumentDto[]>([]);
@@ -353,6 +357,35 @@ export const BillingModule: React.FC = () => {
       await loadDocuments();
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'No se pudo reintentar el envío.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolveVoidPending = async (
+    doc: ElectronicDocumentDto,
+    resolution: 'confirm_void' | 'revert_accepted'
+  ) => {
+    const ticketPart = doc.voidReferenceId?.split(':')[2];
+    const promptMsg =
+      resolution === 'confirm_void'
+        ? `¿Confirmar que el Resumen Diario / Baja${ticketPart ? ` (Ticket ${ticketPart})` : ''} para ${doc.fullNumber} fue ACEPTADO por SUNAT? El comprobante pasará a ANULADO (VOIDED_NC).`
+        : `¿Revertir ${doc.fullNumber} a estado ACEPTADO (vigente)? Usa esto solo si SUNAT rechazó la baja directa.`;
+    if (!window.confirm(promptMsg)) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await resolveVoidPendingApi(doc.id, resolution);
+      setDocs(prev => prev.map(d => (d.id === res.document.id ? res.document : d)));
+      setNotice({
+        type: 'ok',
+        text:
+          resolution === 'confirm_void'
+            ? `Baja de ${doc.fullNumber} confirmada manualmente (VOIDED_NC).`
+            : `${doc.fullNumber} revertido a estado ACEPTADO.`
+      });
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err?.message || 'No se pudo resolver la anulación pendiente.' });
     } finally {
       setBusy(false);
     }
@@ -640,6 +673,7 @@ export const BillingModule: React.FC = () => {
       )}
 
       {/* KPIs */}
+      <NrusMonthlyLimitBanner isLight={isLight} />
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className={`p-4 rounded-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
           <span className="text-[10px] font-bold uppercase text-slate-500">Total CPE Emitidos</span>
@@ -872,6 +906,12 @@ export const BillingModule: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-3.5 py-2.5 max-w-[240px]">
+                        {doc.status === 'VOID_PENDING' && doc.voidReferenceId?.startsWith('direct_void:') && (
+                          <div className="text-[10px] font-mono font-bold text-amber-800 mb-0.5">
+                            Baja directa pendiente
+                            {doc.voidReferenceId.split(':')[2] ? ` • Ticket: ${doc.voidReferenceId.split(':')[2]}` : ''}
+                          </div>
+                        )}
                         {doc.lastError ? (
                           <div className="text-[11px] text-rose-700 font-semibold line-clamp-2" title={doc.lastError}>
                             {doc.sunatResponseCode ? `[${doc.sunatResponseCode}] ` : ''}
@@ -932,6 +972,29 @@ export const BillingModule: React.FC = () => {
                               <span>Reintentar</span>
                             </button>
                           )}
+
+                          {doc.status === 'VOID_PENDING' &&
+                            doc.voidReferenceId?.startsWith('direct_void:') &&
+                            canResolveDirectVoid && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleResolveVoidPending(doc, 'confirm_void')}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[10px] cursor-pointer"
+                                >
+                                  Confirmar Baja
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleResolveVoidPending(doc, 'revert_accepted')}
+                                  className="px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-[10px] cursor-pointer"
+                                >
+                                  Revertir a Aceptado
+                                </button>
+                              </>
+                            )}
 
                           {(doc.status === 'SENT_PSE' || doc.status === 'OBSERVED') && (
                             <button

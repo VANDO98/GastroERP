@@ -310,8 +310,8 @@ export class ApiSunatAdapter implements IBillingProvider {
                 igvAmount: payload.totals.igvAmount,
                 totalAmount: payload.totals.totalAmount,
                 issueDate: payload.issueDate,
-                customerDocType: payload.customer.docType,
-                customerDocNumber: payload.customer.docNumber,
+                customerDocType: clienteTipoDoc,
+                customerDocNumber: clienteNumDoc,
                 hashCode: st.hashCode
               }),
               retryable: false
@@ -379,8 +379,8 @@ export class ApiSunatAdapter implements IBillingProvider {
           igvAmount: payload.totals.igvAmount,
           totalAmount: payload.totals.totalAmount,
           issueDate: payload.issueDate,
-          customerDocType: payload.customer.docType,
-          customerDocNumber: payload.customer.docNumber,
+          customerDocType: clienteTipoDoc,
+          customerDocNumber: clienteNumDoc,
           hashCode
         });
 

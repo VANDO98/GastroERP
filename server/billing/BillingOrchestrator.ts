@@ -65,6 +65,7 @@ export interface MappedElectronicDoc {
   retryCount: number;
   nextRetryAt: string | null;
   lastError: string;
+  voidReferenceId: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -99,6 +100,7 @@ export function mapElectronicDocRow(r: any): MappedElectronicDoc {
     retryCount: Number(r.retry_count || 0),
     nextRetryAt: r.next_retry_at || null,
     lastError: r.last_error || '',
+    voidReferenceId: r.void_reference_id || '',
     createdAt: r.created_at,
     updatedAt: r.updated_at
   };
@@ -437,6 +439,26 @@ function insertAndSendCpeDocument(params: {
       );
     }
 
+    if (docType === '00' && cfg.environment === 'PRODUCTION' && billingMode !== 'INTERNAL_ONLY') {
+      let allowedInternalRoles: string[] = ['admin', 'master_tech'];
+      if (cfg.allow_internal_ticket_roles) {
+        try {
+          const parsed = JSON.parse(String(cfg.allow_internal_ticket_roles));
+          if (Array.isArray(parsed)) {
+            allowedInternalRoles = parsed.map((r: unknown) => String(r).trim().toLowerCase());
+          }
+        } catch {
+          allowedInternalRoles = ['admin', 'master_tech'];
+        }
+      }
+      if (!actor?.role || !allowedInternalRoles.includes(actor.role)) {
+        throw new BillingError(
+          'Tu rol no está autorizado para emitir Notas de Venta internas (00) en producción. Emite Boleta (03) o solicita autorización.',
+          403
+        );
+      }
+    }
+
     const { items: rawItems, discountAmount } = resolveItemsFromSaleOrInput(
       db,
       saleId,
@@ -494,6 +516,13 @@ function insertAndSendCpeDocument(params: {
       initialStatus = effectiveProvider === 'NULL' ? 'LOCAL_ONLY' : 'PENDING_SEND';
       docId = `edoc-${docType}-${seriesCode.toLowerCase()}-${correlative}-${Date.now().toString().slice(-5)}`;
 
+      const qrCustIsGenericBoleta =
+        (docType === '03' ||
+          ((docType === '07' || docType === '08') && relatedDocument?.docType === '03')) &&
+        (!customer.docNumber || customer.docType === '0' || customer.docNumber === '00000000');
+      const qrCustomerDocType = qrCustIsGenericBoleta ? '1' : customer.docType;
+      const qrCustomerDocNumber = qrCustIsGenericBoleta ? '99999999' : customer.docNumber;
+
       const initialQr = buildSunatQrString({
         ruc: cfg.ruc || '00000000000',
         docType,
@@ -502,8 +531,8 @@ function insertAndSendCpeDocument(params: {
         igvAmount: totals.igvAmount,
         totalAmount: totals.totalAmount,
         issueDate,
-        customerDocType: customer.docType,
-        customerDocNumber: customer.docNumber,
+        customerDocType: qrCustomerDocType,
+        customerDocNumber: qrCustomerDocNumber,
         hashCode: ''
       });
 
@@ -1248,6 +1277,12 @@ export async function retryOrSyncDocument(params: {
   // 1. Chequeo idempotente previo en APISUNAT para evitar duplicidad si sí llegó antes de cortarse internet
   const statusRes = await adapter.checkStatus(doc.doc_type, doc.series, Number(doc.correlative), ctx);
   if (statusRes.found && statusRes.status) {
+    const syncIsBoletaLike =
+      doc.doc_type === '03' ||
+      ((doc.doc_type === '07' || doc.doc_type === '08') && String(doc.series || '').startsWith('B'));
+    const syncIsGeneric =
+      syncIsBoletaLike &&
+      (!doc.customer_doc_number || doc.customer_doc_type === '0' || doc.customer_doc_number === '00000000');
     const updatedQr =
       doc.qr_string ||
       buildSunatQrString({
@@ -1258,8 +1293,8 @@ export async function retryOrSyncDocument(params: {
         igvAmount: Number(doc.igv_amount),
         totalAmount: Number(doc.total_amount),
         issueDate: doc.issue_date,
-        customerDocType: doc.customer_doc_type,
-        customerDocNumber: doc.customer_doc_number,
+        customerDocType: syncIsGeneric ? '1' : doc.customer_doc_type,
+        customerDocNumber: syncIsGeneric ? '99999999' : doc.customer_doc_number,
         hashCode: statusRes.hashCode
       });
 
@@ -1453,6 +1488,78 @@ export async function retryOrSyncDocument(params: {
   );
 
   syncParentVoidPendingStatus(db, io, doc, emitRes.status);
+  const updated = mapElectronicDocRow(db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(doc.id));
+  io?.emit('billing:document-updated', updated);
+  return updated;
+}
+
+/**
+ * Resolución manual por Admin / Master Tech para comprobantes en `VOID_PENDING`
+ * originados por baja directa (`direct_void:daily_summary` o `direct_void:voided`) tras verificar el ticket.
+ */
+export function resolveVoidPendingDocument(params: {
+  db: Database.Database;
+  io?: Server;
+  documentId: string;
+  resolution: 'confirm_void' | 'revert_accepted';
+  reason?: string;
+  actor?: AuthUserPayload;
+  ip?: string;
+}): MappedElectronicDoc {
+  const { db, io, documentId, resolution, reason, actor, ip } = params;
+  const doc = db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(documentId) as any;
+  if (!doc) {
+    throw new BillingError('Comprobante no encontrado.', 404);
+  }
+  if (doc.status !== 'VOID_PENDING') {
+    throw new BillingError(`El comprobante ${doc.full_number} no está en estado VOID_PENDING (estado actual: ${doc.status}).`, 409);
+  }
+  const voidRef = String(doc.void_reference_id || '');
+  if (!voidRef.startsWith('direct_void:')) {
+    throw new BillingError(
+      'Este comprobante está vinculado a una Nota de Crédito electrónica; reconcilia la NC desde /api/v3/status.',
+      400
+    );
+  }
+
+  const cleanReason = String(reason || '').trim().slice(0, 240);
+  if (resolution === 'confirm_void') {
+    const desc = cleanReason || 'Baja directa confirmada manualmente tras verificación de ticket SUNAT.';
+    db.prepare(
+      `UPDATE electronic_documents
+       SET status = 'VOIDED_NC',
+           sunat_description = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'VOID_PENDING'`
+    ).run(desc, doc.id);
+  } else {
+    const desc = cleanReason || 'Baja directa revertida manualmente: comprobante continúa vigente (Aceptado).';
+    db.prepare(
+      `UPDATE electronic_documents
+       SET status = 'ACCEPTED',
+           void_reference_id = '',
+           sunat_description = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'VOID_PENDING'`
+    ).run(desc, doc.id);
+  }
+
+  recordAuditEvent(db, {
+    eventType: 'CPE_VOID_RESOLVED_MANUAL',
+    actorId: actor?.id,
+    actorName: actor?.name,
+    actorRole: actor?.role,
+    ip,
+    targetId: doc.id,
+    outcome: 'OK',
+    metadata: {
+      fullNumber: doc.full_number,
+      resolution,
+      prevVoidReferenceId: voidRef,
+      reason: cleanReason || null
+    }
+  });
+
   const updated = mapElectronicDocRow(db.prepare('SELECT * FROM electronic_documents WHERE id = ?').get(doc.id));
   io?.emit('billing:document-updated', updated);
   return updated;

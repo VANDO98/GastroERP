@@ -25,6 +25,8 @@ import {
 import { PosCartSummaryPanel } from './pos/PosCartSummaryPanel';
 import { PosProductCustomizeModal } from './pos/PosProductCustomizeModal';
 import { PosMergeTablesModal } from './pos/PosMergeTablesModal';
+import { NrusMonthlyLimitBanner } from './NrusMonthlyLimitBanner';
+import { convertRecipeUnitToIngredientUnit } from '../lib/fifoEngine';
 
 interface PosModuleProps {
   onNavigateToCash?: () => void;
@@ -62,6 +64,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
   }, [menuConfig]);
   // Modo de visualización: 'tables' (Salón de mesas con tarjetas grandes) | 'order' (Toma de pedidos en mesa)
   const [posViewMode, setPosViewMode] = useState<'tables' | 'order'>('tables');
+  const [quickTakeoutTableId, setQuickTakeoutTableId] = useState<string | null>(null);
   const [zoneFilter, setZoneFilter] = useState<'all' | 'salon' | 'terraza' | 'barra' | 'llevar'>('all');
   const [catalogSearch, setCatalogSearch] = useState<string>('');
   const [showMode86, setShowMode86] = useState<boolean>(false);
@@ -296,10 +299,16 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
     );
   };
 
-  const getFlavorInfo = (ingredientId: string, requiredQuantity: number = 0.001) => {
+  const getFlavorInfo = (ingredientId: string, requiredQuantity: number = 0.001, requiredUnit?: string) => {
     const ing = ingredients.find(i => i.id === ingredientId);
     const cat = ing?.category ? ingredientCategories.find(c => c.id === ing.category || c.name === ing.category) : null;
     const emoji = ing?.icon || cat?.icon || '📦';
+    const convertedRequired = convertRecipeUnitToIngredientUnit(
+      requiredQuantity,
+      requiredUnit || ing?.unit,
+      ing?.unit,
+      ing?.densityKgPerL
+    );
     return {
       ing,
       id: ingredientId,
@@ -309,7 +318,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
       stock: ing?.stock || 0,
       unit: ing?.unit || 'und',
       cost: ing?.costPerUnit || 0,
-      isAvailable: (ing?.stock || 0) >= Math.max(requiredQuantity, 0.001)
+      isAvailable: (ing?.stock || 0) >= Math.max(convertedRequired, 0.001)
     };
   };
 
@@ -730,6 +739,9 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                     {activeCashShift ? `🟢 Caja Abierta (S/ ${activeCashShift.openingCash.toFixed(0)})` : '🟠 Sin turno de caja'}
                   </span>
                 )}
+                {posFiscalConfig?.taxRegime === 'NRUS' && (
+                  <NrusMonthlyLimitBanner isLight={isLight} compact />
+                )}
               </div>
               <h2 className={`text-2xl font-black mt-1 flex items-center gap-2.5 ${
                 isLight ? 'text-slate-900' : 'text-white'
@@ -770,6 +782,25 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                 );
               })()}
 
+              {canCheckout && (
+                <button
+                  type="button"
+                  disabled={!isCashOpen}
+                  title={!isCashOpen ? 'Abre un turno de caja para cobrar en venta rápida' : 'Abrir catálogo directo y cobrar en 1 paso sin crear mesa en salón'}
+                  onClick={() => {
+                    if (!isCashOpen) return;
+                    const newTableId = addTakeoutTable();
+                    setQuickTakeoutTableId(newTableId);
+                    setActiveTableId(newTableId);
+                    setPosViewMode('order');
+                  }}
+                  className="px-3.5 sm:px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 whitespace-nowrap active:scale-95 transition-all cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Venta Rápida (Para Llevar)</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={!isCashOpen}
@@ -777,6 +808,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
                 onClick={() => {
                   if (!isCashOpen) return;
                   const newTableId = addTakeoutTable();
+                  setQuickTakeoutTableId(null);
                   setActiveTableId(newTableId);
                   setPosViewMode('order');
                 }}
@@ -1136,7 +1168,13 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setPosViewMode('tables')}
+                onClick={() => {
+                  if (quickTakeoutTableId && activeTable.tableId === quickTakeoutTableId && activeTable.items.length === 0) {
+                    removeTakeoutTable(quickTakeoutTableId);
+                  }
+                  setQuickTakeoutTableId(null);
+                  setPosViewMode('tables');
+                }}
                 className={`px-3.5 py-1.5 rounded-xl border font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
                   isLight
                     ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 shadow-sm'
@@ -1701,6 +1739,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
         autoDisposablesCharge={autoDisposablesCharge}
         isLight={isLight}
         fiscalConfig={posFiscalConfig}
+        currentUserRole={currentUser?.role}
         onConfirm={(method, options, openReceiptAfter, fiscalSelection) => {
           const isPartialSplit = Boolean(
             options.splitItemIds &&
@@ -1848,6 +1887,10 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
           const hadOrder = Boolean(ticketModalState?.order);
           setTicketModalState(null);
           if (hadOrder && activeTable.items.length === 0) {
+            if (quickTakeoutTableId && activeTable.tableId === quickTakeoutTableId) {
+              removeTakeoutTable(quickTakeoutTableId);
+              setQuickTakeoutTableId(null);
+            }
             setPosViewMode('tables');
           }
         }}
@@ -1857,6 +1900,7 @@ export const PosModule: React.FC<PosModuleProps> = ({ onNavigateToCash }) => {
         autoDisposablesCharge={autoDisposablesCharge}
         electronicDoc={ticketModalState?.electronicDoc || null}
         igvRate={posFiscalConfig?.igvRate ?? 0.18}
+        taxRegime={posFiscalConfig?.taxRegime}
       />
     </div>
   );

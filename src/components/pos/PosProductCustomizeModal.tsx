@@ -33,7 +33,7 @@ export interface PosProductCustomizeModalProps {
   setVariantPickingMod: React.Dispatch<React.SetStateAction<QuickModifier | null>>;
   tempItemNote: string;
   setTempItemNote: React.Dispatch<React.SetStateAction<string>>;
-  getFlavorInfo: (ingredientId: string, requiredQuantity?: number) => FlavorInfoResult;
+  getFlavorInfo: (ingredientId: string, requiredQuantity?: number, requiredUnit?: string) => FlavorInfoResult;
   onToggleModifier: (mod: QuickModifier) => void;
   onSelectModifierVariant: (mod: QuickModifier, variantIngId: string) => void;
   onClose: () => void;
@@ -118,7 +118,7 @@ export const PosProductCustomizeModal: React.FC<PosProductCustomizeModalProps> =
               <div className="space-y-3.5">
                 {product.flavorSlots.map(slot => {
                   const selectedIngId = tempSlotSelections[slot.slotIndex];
-                  const selectedInfo = selectedIngId ? getFlavorInfo(selectedIngId, slot.quantity) : null;
+                  const selectedInfo = selectedIngId ? getFlavorInfo(selectedIngId, slot.quantity, slot.unit) : null;
 
                   let allowedIds: string[] = [];
                   if (slot.allowedIngredientIds && slot.allowedIngredientIds.length > 0) {
@@ -148,7 +148,7 @@ export const PosProductCustomizeModal: React.FC<PosProductCustomizeModalProps> =
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                         {allowedIds.map(ingId => {
-                          const info = getFlavorInfo(ingId, slot.quantity);
+                          const info = getFlavorInfo(ingId, slot.quantity, slot.unit);
                           const isSlotSelected = selectedIngId === ingId;
 
                           return (

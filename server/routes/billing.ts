@@ -11,6 +11,7 @@ import {
   issuePartialCreditNoteWithApproval,
   mapElectronicDocRow,
   reissueRejectedCpe,
+  resolveVoidPendingDocument,
   retryOrSyncDocument,
   voidDocumentWithApproval
 } from '../billing/BillingOrchestrator.js';
@@ -19,7 +20,7 @@ import { lookupCustomerDocument } from '../billing/padronService.js';
 import { fetchSbsExchangeRate, fetchSireReportWithReconciliation, lookupSunatDocument } from '../billing/sireService.js';
 import { InvalidSunatUnitError } from '../billing/sunatUnits.js';
 import { parseFiscalFeatureFlags } from '../billing/types.js';
-import { getClientIp } from './httpHelpers.js';
+import { getClientIp, requireRoles } from './httpHelpers.js';
 
 function handleBillingError(res: express.Response, err: any) {
   if (err instanceof BillingError || err instanceof InvalidSunatUnitError) {
@@ -50,7 +51,7 @@ export function createBillingRouter(io: Server) {
       const db = getDb();
       const row = db
         .prepare(
-          "SELECT tax_regime, igv_rate, billing_mode, provider_code, environment, needs_correlative_resync, feature_flags FROM fiscal_config WHERE id = 'current'"
+          "SELECT tax_regime, igv_rate, billing_mode, provider_code, environment, needs_correlative_resync, feature_flags, allow_internal_ticket_roles, nrus_category FROM fiscal_config WHERE id = 'current'"
         )
         .get() as any;
       const activeSeries = db
@@ -58,6 +59,15 @@ export function createBillingRouter(io: Server) {
         .all() as Array<{ doc_type: string; series: string; current_correlative: number }>;
 
       const activeDocTypes = Array.from(new Set(activeSeries.map(s => s.doc_type)));
+      let allowInternalTicketRoles: string[] = ['admin', 'master_tech'];
+      if (row?.allow_internal_ticket_roles) {
+        try {
+          const parsed = JSON.parse(row.allow_internal_ticket_roles);
+          if (Array.isArray(parsed)) allowInternalTicketRoles = parsed.map((x: unknown) => String(x));
+        } catch {
+          allowInternalTicketRoles = ['admin', 'master_tech'];
+        }
+      }
 
       res.json({
         taxRegime: row?.tax_regime || 'GENERAL',
@@ -67,6 +77,8 @@ export function createBillingRouter(io: Server) {
         environment: row?.environment || 'SANDBOX',
         needsCorrelativeResync: Boolean(row?.needs_correlative_resync),
         featureFlags: parseFiscalFeatureFlags(row?.feature_flags),
+        allowInternalTicketRoles,
+        nrusCategory: Number(row?.nrus_category) === 2 ? 2 : 1,
         fiscalEnvironmentWarning: evaluateFiscalEnvironmentWarning(row),
         activeDocTypes,
         activeSeries: activeSeries.map(s => ({
@@ -74,6 +86,83 @@ export function createBillingRouter(io: Server) {
           series: s.series,
           currentCorrelative: Number(s.current_correlative || 0)
         }))
+      });
+    } catch (err) {
+      handleBillingError(res, err);
+    }
+  });
+
+  // Resumen mensual acumulado Nuevo RUS (Ventas netas vs Compras) contra tope S/ 5,000 o S/ 8,000
+  router.get('/billing/nrus-monthly-summary', requirePermission('pos:operate'), (_req, res) => {
+    try {
+      const db = getDb();
+      const cfg = db
+        .prepare("SELECT tax_regime, nrus_category FROM fiscal_config WHERE id = 'current'")
+        .get() as { tax_regime?: string; nrus_category?: number } | undefined;
+
+      const taxRegime = String(cfg?.tax_regime || 'GENERAL');
+      const category: 1 | 2 = Number(cfg?.nrus_category) === 2 ? 2 : 1;
+      const limit = category === 2 ? 8000 : 5000;
+
+      const limaNow = new Date(Date.now() - 5 * 3600 * 1000);
+      const month = limaNow.toISOString().slice(0, 7); // YYYY-MM
+      const monthPrefix = `${month}-%`;
+
+      const salesRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(total_amount), 0) AS total
+           FROM electronic_documents
+           WHERE doc_type IN ('01', '03')
+             AND status NOT IN ('REJECTED', 'VOIDED_NC', 'CONVERTED')
+             AND issue_date LIKE ?`
+        )
+        .get(monthPrefix) as { total: number } | undefined;
+
+      const ncRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(total_amount), 0) AS total
+           FROM electronic_documents
+           WHERE doc_type = '07'
+             AND status NOT IN ('REJECTED', 'VOIDED_NC')
+             AND issue_date LIKE ?`
+        )
+        .get(monthPrefix) as { total: number } | undefined;
+
+      const purchasesRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(COALESCE(total, 0)), 0) AS total
+           FROM purchase_invoices
+           WHERE COALESCE(status, 'Activo') != 'Anulado'
+             AND (
+               purchase_date LIKE ?
+               OR ((purchase_date IS NULL OR purchase_date = '') AND register_date LIKE ?)
+             )`
+        )
+        .get(monthPrefix, monthPrefix) as { total: number } | undefined;
+
+      const monthlySales = Math.max(0, Number(((salesRow?.total || 0) - (ncRow?.total || 0)).toFixed(2)));
+      const monthlyPurchases = Math.max(0, Number((purchasesRow?.total || 0).toFixed(2)));
+      const governingAmount = Math.max(monthlySales, monthlyPurchases);
+      const percentUsed = Number(((governingAmount / limit) * 100).toFixed(1));
+      const alertLevel =
+        percentUsed >= 100
+          ? 'EXCEEDED'
+          : percentUsed >= 90
+          ? 'CRITICAL_90'
+          : percentUsed >= 85
+          ? 'WARNING_85'
+          : 'OK';
+
+      res.json({
+        month,
+        taxRegime,
+        category,
+        limit,
+        monthlySales,
+        monthlyPurchases,
+        governingAmount,
+        percentUsed,
+        alertLevel
       });
     } catch (err) {
       handleBillingError(res, err);
@@ -367,6 +456,31 @@ export function createBillingRouter(io: Server) {
   router.post('/billing/documents/:id/void-and-reissue', requirePermission('billing:emit_cpe'), (req, res) =>
     void handleVoid(req, res, true)
   );
+
+  router.post('/billing/documents/:id/resolve-void-pending', requireRoles(['admin']), (req, res) => {
+    try {
+      const db = getDb();
+      const resolution = req.body?.resolution;
+      if (resolution !== 'confirm_void' && resolution !== 'revert_accepted') {
+        return res.status(400).json({
+          error: 'Resolución inválida (usa confirm_void o revert_accepted).'
+        });
+      }
+      const actor = (req as express.Request & { user?: AuthUserPayload }).user;
+      const doc = resolveVoidPendingDocument({
+        db,
+        io,
+        documentId: String(req.params.id || '').trim(),
+        resolution,
+        reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+        actor,
+        ip: getClientIp(req)
+      });
+      res.json({ success: true, document: doc });
+    } catch (err) {
+      handleBillingError(res, err);
+    }
+  });
 
   // Fase A: Nota de Crédito Parcial por Ítems (07) / Corrección descripción (03)
   router.post('/billing/documents/:id/credit-note-partial', requirePermission('billing:credit_note'), async (req, res) => {

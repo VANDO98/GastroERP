@@ -1,5 +1,5 @@
 import type { CompanyConfig, Order, TableOrder } from '../types';
-import type { ElectronicDocumentDto } from '../services/apiService';
+import type { ElectronicDocumentDto, TaxRegime } from '../services/apiService';
 import { formatIgvRateLabel, getDocTypeTitle, getSunatStatusLabel } from '../components/BillingReceiptModal';
 import { generateQrDataUrl } from './qrSvg';
 
@@ -10,6 +10,7 @@ export interface TicketPdfInput {
   tablePreview?: TableOrder | null;
   autoDisposablesCharge?: number;
   igvRate?: number;
+  taxRegime?: TaxRegime;
 }
 
 export interface GeneratedTicketPdf {
@@ -160,7 +161,8 @@ export async function generateTicket80mmPdf(input: TicketPdfInput): Promise<Gene
   const isPreBill = !doc && !order && Boolean(tablePreview);
 
   const rawRate = doc?.igvRate ?? order?.igvRate ?? input.igvRate ?? 0.18;
-  const isNrus = rawRate <= 0.0001 || order?.taxRegime === 'NRUS';
+  const isNrus =
+    rawRate <= 0.0001 || order?.taxRegime === 'NRUS' || input.taxRegime === 'NRUS';
   const igvLabel = formatIgvRateLabel(rawRate);
 
   const totalAmount = doc
@@ -349,15 +351,22 @@ export async function generateTicket80mmPdf(input: TicketPdfInput): Promise<Gene
   if (doc) {
     pushLeftText(`Fecha Emisión: ${doc.issueDate}`, '17px monospace', '#1e293b', 22);
     pushLeftText(`Cliente: ${doc.customerName || 'CLIENTES VARIOS'}`, '17px monospace', '#1e293b', 22);
-    const docTag =
-      doc.customerDocType === '6'
-        ? 'RUC'
-        : doc.customerDocType === '1'
-        ? 'DNI'
-        : doc.customerDocType === '4'
-        ? 'CE'
-        : 'Doc.';
-    pushLeftText(`${docTag}: ${doc.customerDocNumber || '00000000'}`, '17px monospace', '#1e293b', 22);
+    const isGenericDoc =
+      !doc.customerDocNumber ||
+      doc.customerDocType === '0' ||
+      doc.customerDocNumber === '00000000' ||
+      (doc.customerDocNumber === '99999999' && /cliente(s)? varios/i.test(doc.customerName || ''));
+    if (!isGenericDoc) {
+      const docTag =
+        doc.customerDocType === '6'
+          ? 'RUC'
+          : doc.customerDocType === '1'
+          ? 'DNI'
+          : doc.customerDocType === '4'
+          ? 'CE'
+          : 'Doc.';
+      pushLeftText(`${docTag}: ${doc.customerDocNumber}`, '17px monospace', '#1e293b', 22);
+    }
     if (doc.customerAddress) {
       pushLeftText(`Dir.: ${doc.customerAddress}`, '16px monospace', '#475569', 21);
     }
